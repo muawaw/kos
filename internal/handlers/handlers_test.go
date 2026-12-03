@@ -107,6 +107,7 @@ func TestRBACMultiPlaceAndSelfPassword(t *testing.T) {
 	}
 	defer store.Close()
 
+	_ = store.CreatePlace("tempat-2", "Kosan 2")
 	_ = store.SeedRooms([]db.Room{
 		{PlaceSlug: "tempat-1", RoomNumber: "101", Floor: 1, MonthlyPrice: 1500000, DueDay: 5},
 		{PlaceSlug: "tempat-2", RoomNumber: "101", Floor: 1, MonthlyPrice: 1600000, DueDay: 5},

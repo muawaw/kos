@@ -296,16 +296,15 @@ func (s *Store) migrateSchema() error {
 }
 
 func (s *Store) SeedDefaultPlaces() error {
-	defaults := []Place{
-		{Slug: "tempat-1", Name: "Kosan 1"},
-		{Slug: "tempat-2", Name: "Kosan 2"},
+	var count int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM places`).Scan(&count); err != nil {
+		return err
 	}
-	for _, p := range defaults {
-		if _, err := s.DB.Exec(`INSERT OR IGNORE INTO places (slug, name) VALUES (?, ?)`, p.Slug, p.Name); err != nil {
-			return err
-		}
+	if count > 0 {
+		return nil
 	}
-	return nil
+	_, err := s.DB.Exec(`INSERT OR IGNORE INTO places (slug, name) VALUES ('tempat-1', 'Kosan 1')`)
+	return err
 }
 
 func (s *Store) ListPlaces() ([]Place, error) {

@@ -24,7 +24,8 @@ import (
 )
 
 func main() {
-	initAdmin := flag.Bool("init-admin", false, "Initialize data/admins.json, data/tenants.json, and seed initial rooms")
+	initAdmin := flag.Bool("init-admin", false, "Initialize super_admin user and data/tenants.json")
+	seedRooms := flag.Bool("seed-rooms", false, "Also seed demo rooms when running --init-admin")
 	adminUser := flag.String("admin-user", "owner", "Initial admin username for --init-admin")
 	adminPass := flag.String("admin-pass", "", "Initial admin password for --init-admin (min 8 chars)")
 	picUser := flag.String("pic-user", "", "Optional second admin (PIC) username for --init-admin")
@@ -48,18 +49,15 @@ func main() {
 	v := vault.NewStore(dataDir, hmacSecret)
 
 	if *initAdmin {
-		if err := runInitAdmin(store, v, *adminUser, *adminPass, *picUser, *picPass); err != nil {
+		if err := runInitAdmin(store, v, *adminUser, *adminPass, *picUser, *picPass, *seedRooms); err != nil {
 			log.Fatalf("init-admin failed: %v", err)
 		}
-		fmt.Println("Inisialisasi selesai: super_admin, data/tenants.json, dan kamar awal siap digunakan.")
+		fmt.Println("Inisialisasi selesai: super_admin dan data/tenants.json siap digunakan.")
 		return
 	}
 
 	if err := migrateLegacyAdmins(store, v); err != nil {
 		log.Printf("warning: migrate legacy admins.json: %v", err)
-	}
-	if err := ensureSecondaryPlaceRooms(store); err != nil {
-		log.Printf("warning: seed secondary place rooms: %v", err)
 	}
 
 	gw, err := gateway.New(gateway.Config{
@@ -126,7 +124,7 @@ func main() {
 	_ = httpSrv.Shutdown(ctx)
 }
 
-func runInitAdmin(store *db.Store, v *vault.Store, user1, pass1, user2, pass2 string) error {
+func runInitAdmin(store *db.Store, v *vault.Store, user1, pass1, user2, pass2 string, withDemoRooms bool) error {
 	if pass1 == "" {
 		return errors.New("provide --admin-pass (minimum 8 characters)")
 	}
@@ -156,15 +154,13 @@ func runInitAdmin(store *db.Store, v *vault.Store, user1, pass1, user2, pass2 st
 		return err
 	}
 
-	seed := defaultRooms()
-	if err := store.SeedRooms(seed); err != nil {
-		return err
+	if withDemoRooms {
+		seed := defaultRooms()
+		if err := store.SeedRooms(seed); err != nil {
+			return err
+		}
 	}
-	nums := make([]string, 0, len(seed))
-	for _, r := range seed {
-		nums = append(nums, r.RoomNumber)
-	}
-	return v.EnsureTenantsFile(nums)
+	return v.EnsureTenantsFile(nil)
 }
 
 // migrateLegacyAdmins imports existing data/admins.json accounts into SQLite users once.
@@ -217,25 +213,6 @@ func defaultRooms() []db.Room {
 		})
 	}
 	return rooms
-}
-
-func ensureSecondaryPlaceRooms(store *db.Store) error {
-	existing, err := store.ListRooms("tempat-2")
-	if err != nil || len(existing) > 0 {
-		return err
-	}
-	var seed []db.Room
-	for num := 1; num <= 8; num++ {
-		seed = append(seed, db.Room{
-			PlaceSlug:    "tempat-2",
-			RoomNumber:   fmt.Sprintf("1%02d", num),
-			Floor:        1,
-			MonthlyPrice: 1500000,
-			IsOccupied:   false,
-			DueDay:       5,
-		})
-	}
-	return store.SeedRooms(seed)
 }
 
 func detectLANIPv4() string {
