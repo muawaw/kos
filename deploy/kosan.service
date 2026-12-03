@@ -10,6 +10,7 @@ Group=www-data
 WorkingDirectory=/opt/kosan
 EnvironmentFile=/opt/kosan/.env
 Environment=APP_ADDR=127.0.0.1:8080
+Environment=DATA_DIR=/opt/kosan/data
 Environment=TZ=Asia/Jakarta
 ExecStart=/opt/kosan/kosan
 Restart=always
