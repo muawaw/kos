@@ -9,10 +9,10 @@ services:
       APP_ADDR: ":8080"
       DATA_DIR: "/app/data"
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     volumes:
       - ./data:/app/data
-    mem_limit: 128m
+    mem_limit: 512m
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/manifest.json >/dev/null || exit 1"]
       interval: 30s
@@ -28,6 +28,10 @@ services:
     restart: unless-stopped
     depends_on:
       - kosan
+    env_file:
+      - .env
+    environment:
+      UPSTREAM: "kosan:8080"
     ports:
       - "80:80"
       - "443:443"
@@ -35,7 +39,7 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-    mem_limit: 64m
+    mem_limit: 96m
 
 volumes:
   caddy_data:

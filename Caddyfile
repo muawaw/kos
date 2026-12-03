@@ -1,4 +1,4 @@
-kos.example.com {
+{$APP_DOMAIN:kos.example.com} {
     encode gzip zstd
-    reverse_proxy 127.0.0.1:8080
+    reverse_proxy {$UPSTREAM:127.0.0.1:8080}
 }
