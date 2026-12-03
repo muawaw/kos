@@ -1,0 +1,24 @@
+[Unit]
+Description=Kosan QRIS Billing & Monitoring Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/kosan
+EnvironmentFile=/opt/kosan/.env
+Environment=APP_ADDR=127.0.0.1:8080
+Environment=TZ=Asia/Jakarta
+ExecStart=/opt/kosan/kosan
+Restart=always
+RestartSec=3
+MemoryMax=512M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/kosan/data /opt/kosan/backups
+
+[Install]
+WantedBy=multi-user.target
