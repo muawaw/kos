@@ -1,5 +1,5 @@
-const CACHE_NAME = "kosan-static-v7";
-const STATIC_ASSETS = ["/static/app.css?v=7", "/static/app.js?v=7", "/static/icon.svg", "/manifest.json"];
+const CACHE_NAME = "kosan-static-v8";
+const STATIC_ASSETS = ["/static/app.css?v=8", "/static/app.js?v=8", "/static/icon.svg", "/manifest.json"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)));

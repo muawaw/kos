@@ -1,0 +1,42 @@
+services:
+  kosan:
+    build: .
+    container_name: kosan-app
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      APP_ADDR: ":8080"
+      DATA_DIR: "/app/data"
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/app/data
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/manifest.json >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Optional automatic HTTPS reverse proxy for VPS:
+  # Run: docker compose --profile proxy up -d
+  caddy:
+    image: caddy:2-alpine
+    container_name: kosan-caddy
+    profiles: ["proxy"]
+    restart: unless-stopped
+    depends_on:
+      - kosan
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: 64m
+
+volumes:
+  caddy_data:
+  caddy_config:

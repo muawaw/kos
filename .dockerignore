@@ -1,0 +1,11 @@
+.git
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.db-shm
+*.db-wal
+kosan
+kosan.exe
+*api_key*.txt

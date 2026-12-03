@@ -1,7 +1,20 @@
 {{define "content"}}
-<header class="site-header">
+<header class="site-header site-header--sticky">
   <div class="container">
-    <h1>Status {{if .ActivePlace}}{{.ActivePlace.Name}}{{else}}Kosan{{end}} · {{.PeriodLabel}}</h1>
+    <div class="header-inner">
+      <div>
+        <h1>Status {{if .ActivePlace}}{{.ActivePlace.Name}}{{else}}Kosan{{end}}</h1>
+        <p class="helper" style="margin:2px 0 0;">{{.PeriodLabel}}</p>
+      </div>
+      <a class="btn btn--secondary btn--sm" href="/atur" aria-label="Pengaturan Admin">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <rect x="3" y="11" width="18" height="11" rx="2"/>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+        </svg>
+        Admin
+      </a>
+    </div>
+
     {{if gt (len .Places) 1}}
     <nav class="place-tabs" aria-label="Pilih lokasi kosan">
       {{range .Places}}
@@ -9,10 +22,11 @@
       {{end}}
     </nav>
     {{end}}
+
     <div class="summary-bar" aria-label="Ringkasan kamar">
-      <span class="summary-pill num">Terisi: {{.OccupiedCount}}/{{.TotalCount}} Kamar</span>
-      <span class="summary-pill summary-pill--paid num">Sudah Bayar: {{.PaidCount}}</span>
-      <span class="summary-pill summary-pill--unpaid num">Belum Bayar: {{.UnpaidCount}}</span>
+      <span class="summary-pill num">Terisi {{.OccupiedCount}}/{{.TotalCount}}</span>
+      <span class="summary-pill summary-pill--paid num">Lunas {{.PaidCount}}</span>
+      <span class="summary-pill summary-pill--unpaid num">Belum {{.UnpaidCount}}</span>
     </div>
   </div>
 </header>
@@ -25,7 +39,7 @@
   {{else}}
   <nav class="filter-bar" aria-label="Filter status kamar" data-filter-bar>
     <button type="button" class="filter-tab num" data-filter="all" aria-pressed="true">Semua ({{.TotalCount}})</button>
-    <button type="button" class="filter-tab num" data-filter="unpaid" aria-pressed="false">Belum Bayar ({{.UnpaidCount}})</button>
+    <button type="button" class="filter-tab num" data-filter="unpaid" aria-pressed="false">Belum ({{.UnpaidCount}})</button>
     <button type="button" class="filter-tab num" data-filter="paid" aria-pressed="false">Lunas ({{.PaidCount}})</button>
     <button type="button" class="filter-tab num" data-filter="vacant" aria-pressed="false">Kosong ({{.VacantCount}})</button>
   </nav>
@@ -68,8 +82,4 @@
   </div>
   {{end}}
 </main>
-
-<footer class="site-footer">
-  <a class="footer-link" href="/atur">Pengaturan Admin</a>
-</footer>
 {{end}}
