@@ -1,0 +1,224 @@
+{{define "content"}}
+<header class="site-header">
+  <div class="container header-inner">
+    <div class="header-left">
+      {{if .IsSuperAdmin}}
+      <a class="btn btn--secondary btn--sm" href="/atur" aria-label="Kembali ke Lokasi">&#8592; Kembali</a>
+      {{end}}
+      <div>
+        <h1>{{.Place.Name}}</h1>
+        <p class="helper" style="margin:2px 0 0;">
+          <strong>{{.CurrentUser.Username}}</strong> ({{if .IsSuperAdmin}}Super Admin{{else}}{{.CurrentUser.Role}}{{end}})
+        </p>
+      </div>
+    </div>
+    <button type="button" class="btn btn--secondary" data-open-menu aria-expanded="false">&#9776; Menu</button>
+  </div>
+</header>
+
+<main class="container" data-active-place="{{.Place.Slug}}">
+  <div class="toolbar" style="margin-top:14px;">
+    <div class="summary-bar" style="margin:0;" aria-label="Ringkasan kamar">
+      <span class="summary-pill num">Terisi: {{.OccupiedCount}}/{{.TotalCount}}</span>
+      <span class="summary-pill summary-pill--paid num">Lunas: {{.PaidCount}}</span>
+      <span class="summary-pill summary-pill--unpaid num">Belum: {{.UnpaidCount}}</span>
+    </div>
+    {{if .IsSuperAdmin}}
+    <button type="button" class="btn btn--primary" id="btn-open-create-room" data-place="{{.Place.Slug}}">+ Tambah Kamar</button>
+    {{end}}
+  </div>
+
+  <div id="admin-notice" class="alert hidden" role="status" aria-live="polite" style="margin-top:12px;"></div>
+
+  {{if eq (len .Rooms) 0}}
+  <div class="empty-state" role="status" style="margin-top:16px;">
+    <p>Belum ada kamar di {{.Place.Name}}.</p>
+  </div>
+  {{else}}
+  <nav class="filter-bar" aria-label="Filter kamar admin" data-filter-bar>
+    <button type="button" class="filter-tab num" data-filter="all" aria-pressed="true">Semua ({{.TotalCount}})</button>
+    <button type="button" class="filter-tab num" data-filter="unpaid" aria-pressed="false">Belum Bayar ({{.UnpaidCount}})</button>
+    <button type="button" class="filter-tab num" data-filter="paid" aria-pressed="false">Lunas ({{.PaidCount}})</button>
+    <button type="button" class="filter-tab num" data-filter="vacant" aria-pressed="false">Kosong ({{.VacantCount}})</button>
+  </nav>
+
+  <section class="admin-list" aria-label="Daftar pengaturan kamar">
+    {{range .Rooms}}
+    <div class="admin-row" data-room-card data-status="{{if not .IsOccupied}}vacant{{else if eq .InvoiceStatus "PAID"}}paid{{else}}unpaid{{end}}">
+      <div class="admin-row__info">
+        <div class="user-row__head">
+          <h2 class="room-card__name num">Kamar {{.RoomNumber}}{{if and .IsOccupied .TenantName}} · {{.TenantName}}{{end}}</h2>
+          {{if not .IsOccupied}}
+            <span class="badge badge--vacant">KOSONG</span>
+          {{else if eq .InvoiceStatus "PAID"}}
+            <span class="badge badge--paid">&#10003; LUNAS</span>
+          {{else}}
+            <span class="badge badge--unpaid">! BELUM BAYAR</span>
+          {{end}}
+        </div>
+        <p class="room-card__meta num">
+          Lantai {{.Floor}}{{if .IsOccupied}} · Jatuh tempo tgl {{.DueDay}}{{end}} · {{formatIDR .MonthlyPrice}}/bulan
+        </p>
+      </div>
+      <div class="admin-row__actions">
+        {{if not .IsOccupied}}
+          {{if $.CanManageRoom}}
+          <button type="button" class="btn btn--primary" data-open-assign="{{.RoomNumber}}" data-place="{{$.Place.Slug}}" data-due-day="{{.DueDay}}">
+            + Isi Kamar
+          </button>
+          {{end}}
+          {{if $.CanManagePrice}}
+          <button type="button" class="btn btn--secondary" data-open-price="{{.RoomNumber}}" data-place="{{$.Place.Slug}}" data-price="{{.MonthlyPrice}}">
+            Ubah Harga
+          </button>
+          {{end}}
+          {{if $.IsSuperAdmin}}
+          <button type="button" class="btn btn--danger" data-delete-room="{{.RoomNumber}}" data-place="{{$.Place.Slug}}">
+            Hapus
+          </button>
+          {{end}}
+        {{else}}
+          {{if $.CanManagePrice}}
+          <button type="button" class="btn btn--secondary" data-open-price="{{.RoomNumber}}" data-place="{{$.Place.Slug}}" data-price="{{.MonthlyPrice}}">
+            Ubah Harga
+          </button>
+          {{end}}
+          {{if $.CanManageRoom}}
+          <button type="button" class="btn btn--danger" data-open-vacate="{{.RoomNumber}}" data-place="{{$.Place.Slug}}">
+            Kosongkan
+          </button>
+          {{end}}
+        {{end}}
+      </div>
+    </div>
+    {{end}}
+  </section>
+
+  <div id="filter-empty" class="empty-state hidden" role="status" style="margin-top:12px;">
+    <p>Tidak ada kamar di kategori ini.</p>
+  </div>
+  {{end}}
+</main>
+
+<dialog id="admin-menu-drawer" class="drawer" aria-label="Menu navigasi admin">
+  <div class="drawer__head">
+    <strong>Menu {{.Place.Name}}</strong>
+    <button type="button" class="btn btn--secondary btn--sm" data-close-dialog>Tutup</button>
+  </div>
+  <nav class="drawer__nav">
+    {{if .IsSuperAdmin}}
+    <a class="drawer__link" href="/atur">Dashboard Lokasi</a>
+    {{end}}
+    <a class="drawer__link drawer__link--active" href="/atur?place={{.Place.Slug}}" aria-current="page">Kelola Kamar</a>
+    {{if .CanVerifyPayment}}
+    <a class="drawer__link" href="/atur/verifikasi?place={{.Place.Slug}}">
+      Verifikasi Pembayaran{{if gt .PendingProofCount 0}} ({{.PendingProofCount}}){{end}}
+    </a>
+    {{end}}
+    {{if .CanPrintQR}}
+    <a class="drawer__link" href="/atur/print-qr?place={{.Place.Slug}}">Stiker QR Pintu</a>
+    {{end}}
+    {{if .IsSuperAdmin}}
+    <a class="drawer__link" href="/atur/bank">Rekening Bank Transfer</a>
+    <a class="drawer__link" href="/atur/users">Pengguna &amp; Role</a>
+    <a class="drawer__link" href="/{{.Place.Slug}}/bayar" target="_blank" rel="noopener">Halaman Bayar &#8599;</a>
+    {{end}}
+    <a class="drawer__link" href="/?place={{.Place.Slug}}" target="_blank" rel="noopener">Home (Tampilan Publik) &#8599;</a>
+    <form method="POST" action="/atur/logout" style="margin:8px 0 0;">
+      <button type="submit" class="btn btn--danger btn--full">Keluar</button>
+    </form>
+  </nav>
+</dialog>
+
+{{if .IsSuperAdmin}}
+<dialog id="dialog-create-room" class="sheet" aria-labelledby="create-room-title">
+  <h2 id="create-room-title">Tambah Kamar Baru</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <form id="form-create-room">
+    <input type="hidden" id="new-room-place" value="{{.Place.Slug}}">
+    <div class="field">
+      <label for="new-room-number">Nomor Kamar</label>
+      <input id="new-room-number" type="text" placeholder="Contoh: 109 atau 301" required>
+    </div>
+    <div class="field">
+      <label for="new-room-floor">Lantai</label>
+      <input id="new-room-floor" type="number" min="1" max="20" value="1" required>
+    </div>
+    <div class="field">
+      <label for="new-room-price">Harga Bulanan (Rupiah)</label>
+      <input id="new-room-price" type="number" min="50000" step="10000" value="1500000" required>
+    </div>
+    <div class="field">
+      <label for="new-room-due">Tanggal Jatuh Tempo Default</label>
+      <input id="new-room-due" type="number" min="1" max="28" value="5" required>
+    </div>
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--primary">Simpan Kamar</button>
+    </div>
+  </form>
+</dialog>
+{{end}}
+
+{{if .CanManageRoom}}
+<dialog id="dialog-assign" class="sheet" aria-labelledby="assign-room-title">
+  <h2 id="assign-room-title">Isi Kamar</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <form id="form-assign">
+    <input type="hidden" id="assign-place-input" name="place_slug" value="{{.Place.Slug}}">
+    <input type="hidden" id="assign-room-input" name="room_number">
+    <div class="field">
+      <label for="assign-tenant-name">Nama Penghuni</label>
+      <input id="assign-tenant-name" name="tenant_name" type="text" placeholder="Contoh: Budi Santoso" required>
+      <p class="helper">Hanya untuk memudahkan monitoring, tidak dipakai untuk verifikasi pembayaran.</p>
+    </div>
+    <div class="field">
+      <label for="assign-phone">Nomor HP Penghuni Baru</label>
+      <input id="assign-phone" name="phone" type="tel" inputmode="tel" placeholder="0812..." required>
+      <p class="helper">Nomor HP langsung diacak (enkripsi) demi keamanan data.</p>
+    </div>
+    <div class="field">
+      <label for="assign-due-day">Tanggal Jatuh Tempo Tiap Bulan</label>
+      <input id="assign-due-day" name="due_day" type="number" min="1" max="28" value="5" required>
+    </div>
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--primary">Simpan Penghuni</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dialog-vacate" class="sheet" aria-labelledby="vacate-title">
+  <h2 id="vacate-title">Kosongkan Kamar</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <p id="vacate-confirm-text"></p>
+  <form id="form-vacate">
+    <input type="hidden" id="vacate-place-input" name="place_slug" value="{{.Place.Slug}}">
+    <input type="hidden" id="vacate-room-input" name="room_number">
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--danger">Ya, Kosongkan</button>
+    </div>
+  </form>
+</dialog>
+{{end}}
+
+{{if .CanManagePrice}}
+<dialog id="dialog-price" class="sheet" aria-labelledby="price-room-title">
+  <h2 id="price-room-title">Ubah Harga Kamar</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <form id="form-price">
+    <input type="hidden" id="price-place-input" name="place_slug" value="{{.Place.Slug}}">
+    <input type="hidden" id="price-room-input" name="room_number">
+    <div class="field">
+      <label for="price-amount">Harga Bulanan (Rupiah)</label>
+      <input id="price-amount" name="monthly_price" type="number" min="50000" step="10000" required>
+    </div>
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--primary">Simpan Harga</button>
+    </div>
+  </form>
+</dialog>
+{{end}}
+{{end}}

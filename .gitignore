@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+kosan
+kosan.exe
+data/
+*.db
+*.db-shm
+*.db-wal
+*api_key*.txt
+kosan_api_key.txt
+kosan_dev_api_key.txt

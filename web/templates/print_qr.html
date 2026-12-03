@@ -1,0 +1,84 @@
+{{define "content"}}
+<header class="site-header no-print">
+  <div class="container header-inner">
+    <div class="header-left">
+      <a class="btn btn--secondary btn--sm" href="/atur?place={{.Place.Slug}}" aria-label="Kembali">&#8592; Kembali</a>
+      <div>
+        <h1>Stiker QR · {{.Place.Name}}</h1>
+        {{if and .IsSuperAdmin (gt (len .Places) 1)}}
+        <nav class="place-tabs" aria-label="Pilih lokasi stiker QR">
+          {{range .Places}}
+          <a class="place-tab {{if eq .Slug $.Place.Slug}}place-tab--active{{end}}" href="/atur/print-qr?place={{.Slug}}">{{.Name}}</a>
+          {{end}}
+        </nav>
+        {{end}}
+      </div>
+    </div>
+    <div class="admin-nav">
+      <button type="button" class="btn btn--primary btn--sm" onclick="window.print()">Cetak</button>
+      <button type="button" class="btn btn--secondary btn--sm" data-open-menu aria-expanded="false">&#9776; Menu</button>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+  <form method="GET" action="/atur/print-qr" class="qr-url-bar no-print">
+    <input type="hidden" name="place" value="{{.Place.Slug}}">
+    <div class="field" style="margin:0; flex:1 1 220px;">
+      <label for="qr-base-input">Alamat / Domain Tujuan QR</label>
+      <input id="qr-base-input" name="base" type="url" value="{{.BaseURL}}" placeholder="http://192.168.1.10:8080 atau https://kos.domain.com">
+    </div>
+    <button type="submit" class="btn btn--secondary">Terapkan Alamat</button>
+  </form>
+
+  {{if .IsLocal}}
+  <div class="alert alert--info no-print" role="status">
+    QR memakai alamat jaringan lokal <strong>{{.BaseURL}}</strong>. Untuk scan dari HP, pastikan HP dan laptop di Wi-Fi yang sama dan Windows Firewall mengizinkan port 8080 (atau isi URL tunnel/domain di atas).
+  </div>
+  {{end}}
+
+  {{if eq (len .Stickers) 0}}
+  <div class="empty-state" role="status">
+    <p>Belum ada kamar untuk dicetak stikernya.</p>
+  </div>
+  {{else}}
+  <p class="helper no-print">Tempel stiker di pintu masing-masing kamar. Penghuni scan pakai kamera HP untuk bayar.</p>
+  <section class="sticker-grid" aria-label="Daftar stiker QR pintu">
+    {{range .Stickers}}
+    <article class="sticker-card">
+      <p style="margin:0 0 2px; font-size:0.8rem; font-weight:600; color:#57534E;">{{$.Place.Name}}</p>
+      <h2 class="num">Kamar {{.RoomNumber}}</h2>
+      <p style="margin:0; font-size:0.875rem;">Scan untuk Bayar Kos</p>
+      <img src="{{.QRDataURL}}" alt="Stiker QR {{$.Place.Name}} Kamar {{.RoomNumber}}" width="180" height="180">
+      <p class="sticker-card__url"><a href="{{.URL}}" target="_blank" rel="noopener">{{.URL}}</a></p>
+    </article>
+    {{end}}
+  </section>
+  {{end}}
+</main>
+
+<dialog id="admin-menu-drawer" class="drawer no-print" aria-label="Menu navigasi admin">
+  <div class="drawer__head">
+    <strong>Menu Admin</strong>
+    <button type="button" class="btn btn--secondary btn--sm" data-close-dialog>Tutup</button>
+  </div>
+  <nav class="drawer__nav">
+    {{if .IsSuperAdmin}}
+    <a class="drawer__link" href="/atur">Dashboard Lokasi</a>
+    {{end}}
+    <a class="drawer__link" href="/atur?place={{.Place.Slug}}">Kelola Kamar</a>
+    {{if .CanVerifyPayment}}
+    <a class="drawer__link" href="/atur/verifikasi?place={{.Place.Slug}}">Verifikasi Pembayaran</a>
+    {{end}}
+    <a class="drawer__link drawer__link--active" href="/atur/print-qr?place={{.Place.Slug}}" aria-current="page">Stiker QR Pintu</a>
+    {{if .IsSuperAdmin}}
+    <a class="drawer__link" href="/atur/bank">Rekening Bank Transfer</a>
+    <a class="drawer__link" href="/atur/users">Pengguna &amp; Role</a>
+    {{end}}
+    <a class="drawer__link" href="/?place={{.Place.Slug}}" target="_blank" rel="noopener">Home (Tampilan Publik) &#8599;</a>
+    <form method="POST" action="/atur/logout" style="margin:8px 0 0;">
+      <button type="submit" class="btn btn--danger btn--full">Keluar</button>
+    </form>
+  </nav>
+</dialog>
+{{end}}

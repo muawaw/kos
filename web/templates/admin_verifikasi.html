@@ -1,0 +1,105 @@
+{{define "content"}}
+<header class="site-header">
+  <div class="container header-inner">
+    <div class="header-left">
+      <a class="btn btn--secondary btn--sm" href="/atur" aria-label="Kembali">&#8592; Kembali</a>
+      <div>
+        <h1>Verifikasi Pembayaran</h1>
+        <p class="helper" style="margin:2px 0 0;">Bukti transfer bank (OCR) dan foto pembayaran tunai.</p>
+      </div>
+    </div>
+    <button type="button" class="btn btn--secondary" data-open-menu aria-expanded="false">&#9776; Menu</button>
+  </div>
+</header>
+
+<main class="container">
+  {{if and .IsSuperAdmin (gt (len .Places) 1)}}
+  <nav class="place-tabs" aria-label="Filter lokasi verifikasi" style="margin-top:8px;">
+    <a class="place-tab {{if eq .ActivePlace ""}}place-tab--active{{end}}" href="/atur/verifikasi">Semua Lokasi</a>
+    {{range .Places}}
+    <a class="place-tab {{if eq .Slug $.ActivePlace}}place-tab--active{{end}}" href="/atur/verifikasi?place={{.Slug}}">{{.Name}}</a>
+    {{end}}
+  </nav>
+  {{end}}
+
+  <div id="verify-notice" class="alert hidden" role="status" aria-live="polite"></div>
+
+  {{if eq (len .Proofs) 0}}
+  <div class="empty-state" role="status">
+    <p>Belum ada bukti transfer atau pembayaran tunai yang masuk.</p>
+  </div>
+  {{else}}
+  <section class="proof-list" aria-label="Daftar bukti pembayaran">
+    {{range .Proofs}}
+    <article class="proof-card">
+      <div class="proof-card__head">
+        <div>
+          <h2 class="room-card__name num">{{.PlaceName}} · Kamar {{.RoomNumber}}{{if .TenantName}} ({{.TenantName}}){{end}}</h2>
+          <p class="helper num" style="margin:2px 0 0;">{{formatIDR .AmountIDR}} · {{formatTimeWIB .CreatedAt}}</p>
+        </div>
+        <div class="proof-card__badges">
+          {{if eq .Method "bank_transfer"}}
+            <span class="badge badge--vacant">Transfer Bank</span>
+          {{else}}
+            <span class="badge badge--super">Tunai / Cash</span>
+          {{end}}
+          {{if eq .Status "APPROVED"}}
+            <span class="badge badge--paid">&#10003; DISETUJUI</span>
+          {{else if eq .Status "REJECTED"}}
+            <span class="badge badge--unpaid">DITOLAK</span>
+          {{else if eq .Status "PENDING_OCR"}}
+            <span class="badge badge--vacant">CEK OCR...</span>
+          {{else}}
+            <span class="badge badge--unpaid">PERLU CEK</span>
+          {{end}}
+        </div>
+      </div>
+
+      {{if .OCRNote}}
+      <p class="proof-card__note">{{.OCRNote}}</p>
+      {{end}}
+
+      {{if and (ne .FilePath "") (not .DeletedAt)}}
+      <div class="proof-card__media">
+        <a href="/atur/proofs/{{.ID}}/image" target="_blank" rel="noopener">
+          <img src="/atur/proofs/{{.ID}}/image" alt="Bukti pembayaran Kamar {{.RoomNumber}}" width="320" height="240" loading="lazy">
+        </a>
+      </div>
+      {{else}}
+      <p class="helper">Foto sudah dihapus otomatis (retensi maksimal 6 bulan).</p>
+      {{end}}
+
+      {{if or (eq .Status "PENDING_MANUAL") (eq .Status "PENDING_OCR")}}
+      <div class="proof-card__actions">
+        <button type="button" class="btn btn--primary" data-approve-proof="{{.ID}}">Konfirmasi Lunas</button>
+        <button type="button" class="btn btn--danger" data-reject-proof="{{.ID}}">Tolak</button>
+      </div>
+      {{end}}
+    </article>
+    {{end}}
+  </section>
+  {{end}}
+</main>
+
+<dialog id="admin-menu-drawer" class="drawer" aria-label="Menu navigasi admin">
+  <div class="drawer__head">
+    <strong>Menu Admin</strong>
+    <button type="button" class="btn btn--secondary btn--sm" data-close-dialog>Tutup</button>
+  </div>
+  <nav class="drawer__nav">
+    <a class="drawer__link" href="/atur">Dashboard Lokasi / Kamar</a>
+    <a class="drawer__link drawer__link--active" href="/atur/verifikasi" aria-current="page">Verifikasi Pembayaran</a>
+    {{if .CanPrintQR}}
+    <a class="drawer__link" href="/atur/print-qr">Stiker QR Pintu</a>
+    {{end}}
+    {{if .IsSuperAdmin}}
+    <a class="drawer__link" href="/atur/bank">Rekening Bank Transfer</a>
+    <a class="drawer__link" href="/atur/users">Pengguna &amp; Role</a>
+    {{end}}
+    <a class="drawer__link" href="/" target="_blank" rel="noopener">Home (Tampilan Publik) &#8599;</a>
+    <form method="POST" action="/atur/logout" style="margin:8px 0 0;">
+      <button type="submit" class="btn btn--danger btn--full">Keluar</button>
+    </form>
+  </nav>
+</dialog>
+{{end}}

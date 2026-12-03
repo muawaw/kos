@@ -1,0 +1,16 @@
+{
+  "name": "Status Kosan",
+  "short_name": "Kosan",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F8F6F1",
+  "theme_color": "#0F766E",
+  "lang": "id",
+  "icons": [
+    {
+      "src": "/static/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

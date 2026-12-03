@@ -1,0 +1,122 @@
+{{define "content"}}
+<header class="site-header">
+  <div class="container header-inner">
+    <div>
+      <h1>Dashboard Super Admin</h1>
+      <p class="helper" style="margin:2px 0 0;">
+        {{.CurrentUser.Username}} · {{.PeriodLabel}}
+      </p>
+    </div>
+    <button type="button" class="btn btn--secondary" data-open-menu aria-expanded="false">&#9776; Menu</button>
+  </div>
+</header>
+
+<main class="container">
+  <section aria-label="Akses cepat Super Admin" style="margin-top:14px;">
+    <div class="hub-grid">
+      <a class="hub-tile" href="/atur/verifikasi">
+        <span class="hub-tile__title">Verifikasi Bayar</span>
+        {{if gt .PendingProofCount 0}}
+        <span class="badge badge--unpaid num">{{.PendingProofCount}} Menunggu</span>
+        {{else}}
+        <span class="hub-tile__desc">Transfer &amp; Tunai</span>
+        {{end}}
+      </a>
+      <a class="hub-tile" href="/atur/bank">
+        <span class="hub-tile__title">Rekening Bank</span>
+        <span class="hub-tile__desc">Atur bank transfer</span>
+      </a>
+      <a class="hub-tile" href="/atur/users">
+        <span class="hub-tile__title">Pengguna &amp; Role</span>
+        <span class="hub-tile__desc">Tambah staff &amp; izin</span>
+      </a>
+      <a class="hub-tile" href="/atur/print-qr">
+        <span class="hub-tile__title">Stiker QR Pintu</span>
+        <span class="hub-tile__desc">Cetak / scan QR</span>
+      </a>
+    </div>
+  </section>
+
+  <div class="toolbar" style="margin-top:20px;">
+    <h2 style="margin:0;">Lokasi Kosan</h2>
+    <button type="button" class="btn btn--primary" id="btn-open-create-place">+ Tambah Lokasi</button>
+  </div>
+
+  <div id="place-notice" class="alert hidden" role="status" aria-live="polite"></div>
+
+  <section class="place-grid" aria-label="Daftar lokasi kosan">
+    {{range .Places}}
+    <article class="place-card">
+      <div class="place-card__head">
+        <h3 class="room-card__name">{{.Name}}</h3>
+        <span class="badge badge--super">/{{.Slug}}</span>
+      </div>
+      <div class="summary-bar" style="margin-top:8px;">
+        <span class="summary-pill num">Terisi: {{.OccupiedRooms}}/{{.TotalRooms}}</span>
+        <span class="summary-pill summary-pill--paid num">Lunas: {{.PaidRooms}}</span>
+        <span class="summary-pill summary-pill--unpaid num">Belum: {{.UnpaidRooms}}</span>
+      </div>
+      <div class="place-card__actions">
+        <a class="btn btn--primary" href="/atur?place={{.Slug}}">Kelola Kamar</a>
+        <a class="btn btn--secondary" href="/atur/print-qr?place={{.Slug}}">QR Pintu</a>
+        <button type="button" class="btn btn--secondary" data-open-edit-place="{{.Slug}}" data-place-name="{{.Name}}">Edit</button>
+      </div>
+    </article>
+    {{end}}
+  </section>
+</main>
+
+<dialog id="dialog-create-place" class="sheet" aria-labelledby="create-place-title">
+  <h2 id="create-place-title">Tambah Lokasi Kosan</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <form id="form-create-place">
+    <div class="field">
+      <label for="place-name-input">Nama Lokasi</label>
+      <input id="place-name-input" name="name" type="text" placeholder="Contoh: Tempat 3" required>
+    </div>
+    <div class="field">
+      <label for="place-slug-input">Slug URL</label>
+      <input id="place-slug-input" name="slug" type="text" placeholder="Contoh: tempat-3" required>
+      <p class="helper">Dipakai di URL pembayaran: /&lt;slug&gt;/bayar/101 (huruf kecil, angka, tanda hubung).</p>
+    </div>
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--primary">Simpan Lokasi</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dialog-edit-place" class="sheet" aria-labelledby="edit-place-title">
+  <h2 id="edit-place-title">Edit Nama Lokasi</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <form id="form-edit-place">
+    <input type="hidden" id="edit-place-slug">
+    <div class="field">
+      <label for="edit-place-name">Nama Lokasi</label>
+      <input id="edit-place-name" type="text" required>
+    </div>
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--primary">Simpan</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="admin-menu-drawer" class="drawer" aria-label="Menu navigasi super admin">
+  <div class="drawer__head">
+    <strong>Menu Super Admin</strong>
+    <button type="button" class="btn btn--secondary btn--sm" data-close-dialog>Tutup</button>
+  </div>
+  <nav class="drawer__nav">
+    <a class="drawer__link drawer__link--active" href="/atur" aria-current="page">Dashboard Lokasi</a>
+    <a class="drawer__link" href="/atur/verifikasi">Verifikasi Pembayaran</a>
+    <a class="drawer__link" href="/atur/print-qr">Stiker QR Pintu</a>
+    <a class="drawer__link" href="/atur/bank">Rekening Bank Transfer</a>
+    <a class="drawer__link" href="/atur/users">Pengguna &amp; Role</a>
+    <a class="drawer__link" href="/" target="_blank" rel="noopener">Home (Tampilan Publik) &#8599;</a>
+    <form method="POST" action="/atur/logout" style="margin:8px 0 0;">
+      <button type="submit" class="btn btn--danger btn--full">Keluar</button>
+    </form>
+  </nav>
+</dialog>
+{{end}}

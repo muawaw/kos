@@ -1,0 +1,22 @@
+[Unit]
+Description=Kosan QRIS Billing & Monitoring Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/kosan
+EnvironmentFile=/opt/kosan/.env
+ExecStart=/opt/kosan/kosan
+Restart=always
+RestartSec=3
+MemoryMax=128M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/kosan/data
+
+[Install]
+WantedBy=multi-user.target

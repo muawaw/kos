@@ -1,0 +1,17 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0F766E">
+  <title>{{.Title}}</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css?v=7">
+</head>
+<body>
+  {{template "content" .}}
+  <script src="/static/app.js?v=7" defer></script>
+</body>
+</html>
+{{end}}

@@ -1,0 +1,212 @@
+{{define "content"}}
+<header class="site-header">
+  <div class="container container--narrow">
+    <h1 class="num">{{if .Place}}Bayar {{.Place.Name}}{{else}}Bayar Kos{{end}}{{if .RoomNumber}} · Kamar {{.RoomNumber}}{{end}}</h1>
+  </div>
+</header>
+
+<main class="container container--narrow">
+  {{if .NotFound}}
+  <section class="panel">
+    <div class="alert alert--error" role="alert">
+      {{if .RoomNumber}}Kamar {{.RoomNumber}} tidak ditemukan.{{else}}Lokasi kos tidak ditemukan.{{end}}
+    </div>
+    {{if .Place}}
+    <a class="btn btn--primary btn--full" href="/{{.PlaceSlug}}/bayar">Pilih Kamar Lain</a>
+    {{end}}
+  </section>
+  {{else if .IsVacant}}
+  <section class="panel">
+    <div class="alert alert--info" role="status">
+      Kamar {{.RoomNumber}} statusnya masih kosong. Hubungi penjaga kos kalau kamu penghuni baru.
+    </div>
+    <a class="btn btn--primary btn--full" href="/">Kembali ke Home</a>
+  </section>
+  {{else if .IsAlreadyPaid}}
+  <section class="panel">
+    <div class="alert alert--success" role="status">
+      Kamar {{.RoomNumber}} bulan ini sudah LUNAS. Nggak perlu bayar lagi ya.
+    </div>
+  </section>
+  {{else if eq (len .OccupiedRooms) 0}}
+  <section class="panel">
+    <div class="empty-state" role="status">
+      <p>Belum ada kamar terisi yang memiliki tagihan aktif saat ini.</p>
+    </div>
+  </section>
+  {{else}}
+  <section id="state-verify" class="panel">
+    <div class="price-box">
+      <p class="price-box__label">Tagihan Bulan {{.PeriodLabel}}</p>
+      <p id="selected-price" class="price-box__amount num">{{formatIDR .AmountIDR}}</p>
+    </div>
+
+    <form id="pay-form" data-place="{{.PlaceSlug}}" novalidate>
+      <div class="field">
+        <label for="room-select">Pilih Nomor Kamar</label>
+        <select id="room-select" name="room_number" required>
+          {{range .OccupiedRooms}}
+          <option
+            value="{{.RoomNumber}}"
+            data-price="{{.MonthlyPrice}}"
+            data-price-fmt="{{formatIDR .MonthlyPrice}}"
+            data-paid="{{if eq .InvoiceStatus "PAID"}}true{{else}}false{{end}}"
+            {{if eq .RoomNumber $.SelectedRoom}}selected{{end}}
+          >
+            Kamar {{.RoomNumber}} · {{formatIDR .MonthlyPrice}}{{if eq .InvoiceStatus "PAID"}} (Sudah Lunas){{end}}
+          </option>
+          {{end}}
+        </select>
+      </div>
+
+      <div id="room-paid-notice" class="alert alert--success hidden" role="status">
+        Kamar ini bulan ini sudah LUNAS. Nggak perlu bayar lagi ya.
+      </div>
+
+      <div id="pay-fields">
+        <div class="field">
+          <label for="phone">Nomor HP / WhatsApp Kamu</label>
+          <input
+            id="phone"
+            name="phone"
+            type="tel"
+            inputmode="tel"
+            autocomplete="tel"
+            placeholder="Contoh: 08123456789"
+            aria-describedby="phone-error"
+            required
+          >
+          <p id="phone-error" class="field-error hidden" role="alert"></p>
+          <p class="helper">Pakai nomor HP yang didaftarkan pas awal masuk kos ya.</p>
+        </div>
+
+        <fieldset class="method-fieldset">
+          <legend>Pilih Metode Pembayaran</legend>
+          <div class="method-stack">
+            <label class="method-card">
+              <input type="radio" name="pay_method" value="qris" checked>
+              <span class="method-card__radio" aria-hidden="true"></span>
+              <span class="method-card__body">
+                <span class="method-card__top">
+                  <span class="method-card__title">QRIS</span>
+                  <span class="method-tag method-tag--auto">Otomatis Lunas</span>
+                </span>
+                <span class="method-card__desc">QR otomatis sesuai harga kamar (+ biaya admin QRIS Rp 4.000), langsung terverifikasi tanpa kirim bukti.</span>
+              </span>
+            </label>
+
+            <label class="method-card">
+              <input type="radio" name="pay_method" value="bank_transfer">
+              <span class="method-card__radio" aria-hidden="true"></span>
+              <span class="method-card__body">
+                <span class="method-card__top">
+                  <span class="method-card__title">Transfer Bank</span>
+                  <span class="method-tag">5–10 Menit</span>
+                </span>
+                <span class="method-card__desc">Upload screenshot bukti transfer, dicek otomatis di latar belakang.</span>
+              </span>
+            </label>
+
+            <label class="method-card">
+              <input type="radio" name="pay_method" value="cash">
+              <span class="method-card__radio" aria-hidden="true"></span>
+              <span class="method-card__body">
+                <span class="method-card__top">
+                  <span class="method-card__title">Tunai (Cash ke PIC)</span>
+                  <span class="method-tag">Cek Manual</span>
+                </span>
+                <span class="method-card__desc">Upload foto penyerahan uang ke PIC, dikonfirmasi manual oleh pemilik kos.</span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+
+        <div id="panel-bank-info" class="sub-panel hidden">
+          <p class="sub-panel__title">Rekening Tujuan Transfer</p>
+          <div id="bank-locked-view">
+            <p class="helper" style="margin:0 0 10px;">
+              Demi keamanan, nomor rekening tujuan hanya tampil setelah nomor HP kamu diverifikasi.
+            </p>
+            <button type="button" id="btn-reveal-bank" class="btn btn--secondary btn--full">
+              Verifikasi No. HP &amp; Lihat Rekening
+            </button>
+          </div>
+          <div id="bank-revealed-view" class="hidden">
+            <p id="bank-revealed-line" class="num" style="margin:4px 0; font-weight:700;"></p>
+            <p id="bank-revealed-holder" class="helper" style="margin:0;"></p>
+          </div>
+        </div>
+
+        <div id="panel-cash-info" class="sub-panel hidden">
+          <p class="sub-panel__title">Panduan Bayar Tunai</p>
+          <p class="helper" style="margin:0;">
+            Ambil foto saat kamu menyerahkan uang tunai ke PIC yang bertugas. Setelah diupload, pemilik kos akan cek dan konfirmasi manual.
+          </p>
+        </div>
+
+        <div id="panel-upload" class="field hidden">
+          <label id="upload-label" for="proof-file">Upload Bukti Pembayaran</label>
+          <input id="proof-file" name="proof_image" type="file" accept="image/jpeg,image/png,image/*" class="file-input">
+          <p class="helper">Foto otomatis dikompres agar hemat kuota dan akan dihapus permanen setelah 6 bulan.</p>
+          <img id="proof-preview" class="proof-preview hidden" src="" alt="Pratinjau foto bukti pembayaran" width="240" height="240">
+        </div>
+
+        <div id="pay-error" class="alert alert--error hidden" role="alert"></div>
+
+        <button id="pay-submit" type="submit" class="btn btn--primary btn--full">Lanjut Bayar QRIS</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="state-qris" class="panel hidden" aria-live="polite">
+    <div class="summary-bar" style="margin-top:0; margin-bottom:10px;">
+      <span id="qris-badge" class="summary-pill num">Kamar {{.SelectedRoom}}</span>
+      <span id="qris-timer" class="summary-pill summary-pill--unpaid num">Berlaku --:--</span>
+    </div>
+    <div id="qris-fee-breakdown" class="sub-panel num" style="margin-bottom:12px;"></div>
+    <div id="qris-active-block">
+      <p>Scan QR di bawah pakai BCA Mobile, Livin', GoPay, DANA, OVO, atau aplikasi bank lainnya. Nominal otomatis pas termasuk biaya admin QRIS Rp 4.000.</p>
+      <div class="qris-box">
+        <img id="qris-img" src="" alt="Kode QRIS pembayaran kamar" width="260" height="260">
+      </div>
+      <a id="qris-download" class="btn btn--secondary btn--full" href="#" download="QRIS-Kamar.png">
+        Simpan Gambar QR ke Galeri
+      </a>
+      <p class="helper" style="text-align:center;">
+        Kalau bayar pakai HP ini, simpan gambar QR-nya lalu buka aplikasi bank/e-wallet dan pilih "Upload dari Galeri".
+      </p>
+      <div class="status-line" role="status" aria-live="polite">
+        Menunggu pembayaran... Halaman ini otomatis berubah kalau sudah masuk.
+      </div>
+    </div>
+    <div id="qris-expired-block" class="hidden">
+      <div class="alert alert--error" role="alert">
+        QRIS sudah kedaluwarsa. Jangan transfer ke QR lama ya, silakan buat QR baru.
+      </div>
+      <button type="button" id="btn-regenerate-qris" class="btn btn--primary btn--full">Buat QRIS Baru</button>
+    </div>
+  </section>
+
+  <section id="state-proof-sent" class="panel hidden" aria-live="polite">
+    <div class="success-view">
+      <h2>Bukti Pembayaran Diterima</h2>
+      <p id="proof-sent-msg"></p>
+      <p class="helper">Kamu bisa tutup halaman ini. Status kamar akan berubah menjadi LUNAS setelah verifikasi selesai.</p>
+    </div>
+  </section>
+
+  <section id="state-paid" class="panel hidden" aria-live="polite">
+    <div class="success-view">
+      <svg class="success-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+        <circle cx="12" cy="12" r="10"/>
+        <path d="M8 12.5l2.5 2.5L16 9.5"/>
+      </svg>
+      <h2>Pembayaran Berhasil!</h2>
+      <p id="paid-subtext">
+        Terima kasih, tagihan bulan {{.PeriodLabel}} sudah lunas. Nggak perlu kirim bukti transfer ke penjaga kos.
+      </p>
+    </div>
+  </section>
+  {{end}}
+</main>
+{{end}}

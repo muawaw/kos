@@ -1,0 +1,236 @@
+{{define "content"}}
+<header class="site-header">
+  <div class="container header-inner">
+    <div class="header-left">
+      <a class="btn btn--secondary btn--sm" href="/atur" aria-label="Kembali">&#8592; Kembali</a>
+      <h1>Pengguna &amp; Hak Akses</h1>
+    </div>
+    <button type="button" class="btn btn--secondary" data-open-menu aria-expanded="false">&#9776; Menu</button>
+  </div>
+</header>
+
+<main class="container">
+  <div class="toolbar">
+    <p class="helper" style="margin:0;">
+      Super Admin bisa mengatur pengguna, lokasi penugasan, halaman awal (auto-route), dan kata sandi.
+    </p>
+    <div class="admin-row__actions">
+      <button type="button" class="btn btn--secondary" id="btn-open-self-password">Ganti Sandi Saya</button>
+      <button type="button" class="btn btn--primary" id="btn-open-create-user">+ Tambah Pengguna</button>
+    </div>
+  </div>
+
+  <div id="user-notice" class="alert hidden" role="status" aria-live="polite"></div>
+
+  <section class="admin-list" aria-label="Daftar pengguna sistem">
+    {{range .Users}}
+    <div class="admin-row">
+      <div class="admin-row__info">
+        <div class="user-row__head">
+          <h2 class="room-card__name">{{.Username}}</h2>
+          {{if eq .Role "super_admin"}}
+            <span class="badge badge--super">SUPER ADMIN</span>
+          {{else}}
+            <span class="badge badge--vacant">{{.Role}}</span>
+            {{if .PlaceSlug}}
+              <span class="badge badge--paid">{{index $.PlaceNames .PlaceSlug}}</span>
+            {{end}}
+          {{end}}
+          {{if not .IsActive}}
+            <span class="badge badge--unpaid">NONAKTIF</span>
+          {{end}}
+        </div>
+        <div class="perm-list">
+          {{if eq .Role "super_admin"}}
+            <span class="perm-tag">Akses penuh semua lokasi &amp; manajemen pengguna</span>
+          {{else}}
+            <span class="perm-tag">Auto-route: {{viewLabel .DefaultView}}</span>
+            {{range .Permissions}}
+              <span class="perm-tag">{{permLabel .}}</span>
+            {{end}}
+          {{end}}
+        </div>
+      </div>
+
+      <div class="admin-row__actions">
+        {{if ne .Role "super_admin"}}
+        <button
+          type="button"
+          class="btn btn--secondary"
+          data-open-edit-user="{{.ID}}"
+          data-username="{{.Username}}"
+          data-role="{{.Role}}"
+          data-place="{{.PlaceSlug}}"
+          data-view="{{.DefaultView}}"
+          data-active="{{.IsActive}}"
+          data-perms="{{joinPerms .Permissions}}"
+        >
+          Atur Akses &amp; Sandi
+        </button>
+        <button
+          type="button"
+          class="btn btn--danger"
+          data-open-delete-user="{{.ID}}"
+          data-username="{{.Username}}"
+        >
+          Hapus
+        </button>
+        {{end}}
+      </div>
+    </div>
+    {{end}}
+  </section>
+</main>
+
+<dialog id="dialog-self-password" class="sheet" aria-labelledby="self-pass-title">
+  <h2 id="self-pass-title">Ganti Kata Sandi Super Admin</h2>
+  <form id="form-self-password">
+    <div class="field">
+      <label for="self-current-pass">Kata Sandi Saat Ini</label>
+      <input id="self-current-pass" type="password" autocomplete="current-password" required>
+    </div>
+    <div class="field">
+      <label for="self-new-pass">Kata Sandi Baru</label>
+      <input id="self-new-pass" type="password" autocomplete="new-password" minlength="8" placeholder="Minimal 8 karakter" required>
+    </div>
+    <div class="field">
+      <label for="self-confirm-pass">Ulangi Kata Sandi Baru</label>
+      <input id="self-confirm-pass" type="password" autocomplete="new-password" minlength="8" required>
+    </div>
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--primary">Simpan Sandi</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dialog-create-user" class="sheet" aria-labelledby="create-user-title">
+  <h2 id="create-user-title">Tambah Pengguna Baru</h2>
+  <form id="form-create-user">
+    <div class="field">
+      <label for="new-username">Username</label>
+      <input id="new-username" name="username" type="text" autocomplete="off" placeholder="Contoh: penjaga_kos1" required>
+    </div>
+    <div class="field">
+      <label for="new-password">Kata Sandi</label>
+      <input id="new-password" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="Minimal 8 karakter" required>
+    </div>
+    <div class="field">
+      <label for="new-user-place">Lokasi Kosan</label>
+      <select id="new-user-place" name="place_slug" required>
+        {{range .Places}}
+        <option value="{{.Slug}}">{{.Name}} (/{{.Slug}})</option>
+        {{end}}
+      </select>
+    </div>
+    <div class="field">
+      <label for="new-user-view">Halaman Awal Setelah Login (Auto-Route)</label>
+      <select id="new-user-view" name="default_view">
+        <option value="kamar">Dashboard Kamar (/atur)</option>
+        <option value="verifikasi">Verifikasi Pembayaran (/atur/verifikasi)</option>
+        <option value="status">Monitoring Status Publik (/)</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="new-role-preset">Preset Role</label>
+      <select id="new-role-preset">
+        <option value="pic">Penjaga Kos (PIC) - Monitoring &amp; Update Kamar</option>
+        <option value="viewer">Monitoring Saja (Viewer)</option>
+        <option value="custom">Role Custom</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="new-role-name">Nama Role</label>
+      <input id="new-role-name" name="role" type="text" value="pic" required>
+    </div>
+    <fieldset class="perm-fieldset">
+      <legend>Hak Akses Dinamis</legend>
+      <label class="check-row"><input type="checkbox" name="perms" value="dashboard.view" checked> Monitoring Dashboard (/atur)</label>
+      <label class="check-row"><input type="checkbox" name="perms" value="room.manage" checked> Isi &amp; Kosongkan Kamar</label>
+      <label class="check-row"><input type="checkbox" name="perms" value="price.manage"> Ubah Harga Kamar</label>
+      <label class="check-row"><input type="checkbox" name="perms" value="qr.print"> Cetak Stiker QR Pintu</label>
+      <label class="check-row"><input type="checkbox" name="perms" value="payment.verify"> Verifikasi Bukti Transfer &amp; Tunai</label>
+    </fieldset>
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--primary">Simpan Pengguna</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dialog-edit-user" class="sheet" aria-labelledby="edit-user-title">
+  <h2 id="edit-user-title">Atur Hak Akses</h2>
+  <form id="form-edit-user">
+    <input type="hidden" id="edit-user-id" name="id">
+    <div class="field">
+      <label for="edit-user-place">Lokasi Kosan</label>
+      <select id="edit-user-place" name="place_slug" required>
+        {{range .Places}}
+        <option value="{{.Slug}}">{{.Name}} (/{{.Slug}})</option>
+        {{end}}
+      </select>
+    </div>
+    <div class="field">
+      <label for="edit-user-view">Halaman Awal Setelah Login (Auto-Route)</label>
+      <select id="edit-user-view" name="default_view">
+        <option value="kamar">Dashboard Kamar (/atur)</option>
+        <option value="verifikasi">Verifikasi Pembayaran (/atur/verifikasi)</option>
+        <option value="status">Monitoring Status Publik (/)</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="edit-role-name">Nama Role</label>
+      <input id="edit-role-name" name="role" type="text" required>
+    </div>
+    <fieldset class="perm-fieldset">
+      <legend>Hak Akses Dinamis</legend>
+      <label class="check-row"><input type="checkbox" name="edit_perms" value="dashboard.view"> Monitoring Dashboard (/atur)</label>
+      <label class="check-row"><input type="checkbox" name="edit_perms" value="room.manage"> Isi &amp; Kosongkan Kamar</label>
+      <label class="check-row"><input type="checkbox" name="edit_perms" value="price.manage"> Ubah Harga Kamar</label>
+      <label class="check-row"><input type="checkbox" name="edit_perms" value="qr.print"> Cetak Stiker QR Pintu</label>
+      <label class="check-row"><input type="checkbox" name="edit_perms" value="payment.verify"> Verifikasi Bukti Transfer &amp; Tunai</label>
+    </fieldset>
+    <div class="field">
+      <label class="check-row"><input type="checkbox" id="edit-user-active" checked> Akun Aktif (bisa login)</label>
+    </div>
+    <div class="field">
+      <label for="edit-user-password">Reset Kata Sandi Pengguna (Opsional)</label>
+      <input id="edit-user-password" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="Kosongkan kalau tidak diganti">
+    </div>
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--primary">Simpan Perubahan</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dialog-delete-user" class="sheet" aria-labelledby="delete-user-title">
+  <h2 id="delete-user-title">Hapus Pengguna</h2>
+  <p id="delete-user-text"></p>
+  <form id="form-delete-user">
+    <input type="hidden" id="delete-user-id" name="id">
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--danger">Ya, Hapus</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="admin-menu-drawer" class="drawer" aria-label="Menu navigasi super admin">
+  <div class="drawer__head">
+    <strong>Menu Super Admin</strong>
+    <button type="button" class="btn btn--secondary btn--sm" data-close-dialog>Tutup</button>
+  </div>
+  <nav class="drawer__nav">
+    <a class="drawer__link" href="/atur">Dashboard Lokasi</a>
+    <a class="drawer__link" href="/atur/verifikasi">Verifikasi Pembayaran</a>
+    <a class="drawer__link" href="/atur/print-qr">Stiker QR Pintu</a>
+    <a class="drawer__link" href="/atur/bank">Rekening Bank Transfer</a>
+    <a class="drawer__link drawer__link--active" href="/atur/users" aria-current="page">Pengguna &amp; Role</a>
+    <a class="drawer__link" href="/" target="_blank" rel="noopener">Home (Tampilan Publik) &#8599;</a>
+    <form method="POST" action="/atur/logout" style="margin:8px 0 0;">
+      <button type="submit" class="btn btn--danger btn--full">Keluar</button>
+    </form>
+  </nav>
+</dialog>
+{{end}}

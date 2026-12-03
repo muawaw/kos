@@ -1,0 +1,75 @@
+{{define "content"}}
+<header class="site-header">
+  <div class="container">
+    <h1>Status {{if .ActivePlace}}{{.ActivePlace.Name}}{{else}}Kosan{{end}} · {{.PeriodLabel}}</h1>
+    {{if gt (len .Places) 1}}
+    <nav class="place-tabs" aria-label="Pilih lokasi kosan">
+      {{range .Places}}
+      <a class="place-tab {{if and $.ActivePlace (eq .Slug $.ActivePlace.Slug)}}place-tab--active{{end}}" href="/?place={{.Slug}}">{{.Name}}</a>
+      {{end}}
+    </nav>
+    {{end}}
+    <div class="summary-bar" aria-label="Ringkasan kamar">
+      <span class="summary-pill num">Terisi: {{.OccupiedCount}}/{{.TotalCount}} Kamar</span>
+      <span class="summary-pill summary-pill--paid num">Sudah Bayar: {{.PaidCount}}</span>
+      <span class="summary-pill summary-pill--unpaid num">Belum Bayar: {{.UnpaidCount}}</span>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+  {{if eq .TotalCount 0}}
+  <div class="empty-state" role="status">
+    <p>Belum ada data kamar. Jalankan <code>./kosan --init-admin</code> untuk mengisi kamar awal.</p>
+  </div>
+  {{else}}
+  <nav class="filter-bar" aria-label="Filter status kamar" data-filter-bar>
+    <button type="button" class="filter-tab num" data-filter="all" aria-pressed="true">Semua ({{.TotalCount}})</button>
+    <button type="button" class="filter-tab num" data-filter="unpaid" aria-pressed="false">Belum Bayar ({{.UnpaidCount}})</button>
+    <button type="button" class="filter-tab num" data-filter="paid" aria-pressed="false">Lunas ({{.PaidCount}})</button>
+    <button type="button" class="filter-tab num" data-filter="vacant" aria-pressed="false">Kosong ({{.VacantCount}})</button>
+  </nav>
+
+  <section class="room-grid" aria-label="Daftar kamar">
+    {{range .Rooms}}
+      {{if not .IsOccupied}}
+      <article class="room-card room-card--vacant" data-room-card data-status="vacant">
+        <div class="room-card__top">
+          <h2 class="room-card__name num">Kamar {{.RoomNumber}}</h2>
+          <span class="badge badge--vacant">KOSONG</span>
+        </div>
+        <p class="room-card__meta">Kamar Kosong</p>
+        <p class="room-card__price num">{{formatIDR .MonthlyPrice}}/bulan</p>
+      </article>
+      {{else if eq .InvoiceStatus "PAID"}}
+      <article class="room-card room-card--paid" data-room-card data-status="paid">
+        <div class="room-card__top">
+          <h2 class="room-card__name num">Kamar {{.RoomNumber}}</h2>
+          <span class="badge badge--paid">&#10003; LUNAS</span>
+        </div>
+        <p class="room-card__meta">Terisi · Lunas {{formatPaidShort .PaidAt}}</p>
+        <p class="room-card__price num">{{formatIDR .MonthlyPrice}}/bulan</p>
+      </article>
+      {{else}}
+      <article class="room-card room-card--unpaid" data-room-card data-status="unpaid">
+        <div class="room-card__top">
+          <h2 class="room-card__name num">Kamar {{.RoomNumber}}</h2>
+          <span class="badge badge--unpaid">! BELUM BAYAR</span>
+        </div>
+        <p class="room-card__meta num">Terisi · Jatuh tempo tgl {{.DueDay}}</p>
+        <p class="room-card__price num">{{formatIDR .MonthlyPrice}}/bulan</p>
+      </article>
+      {{end}}
+    {{end}}
+  </section>
+
+  <div id="filter-empty" class="empty-state hidden" role="status">
+    <p>Tidak ada kamar di kategori ini.</p>
+  </div>
+  {{end}}
+</main>
+
+<footer class="site-footer">
+  <a class="footer-link" href="/atur">Pengaturan Admin</a>
+</footer>
+{{end}}

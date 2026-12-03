@@ -1,0 +1,31 @@
+{{define "content"}}
+<header class="site-header">
+  <div class="container container--narrow">
+    <h1>Masuk Pengaturan Kos</h1>
+  </div>
+</header>
+
+<main class="container container--narrow">
+  <section class="panel">
+    {{if .Error}}
+    <div class="alert alert--error" role="alert">{{.Error}}</div>
+    {{end}}
+
+    <form method="POST" action="/atur/login">
+      <div class="field">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" autocomplete="username" required>
+      </div>
+      <div class="field">
+        <label for="password">Kata Sandi</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+      </div>
+      <button type="submit" class="btn btn--primary btn--full">Masuk</button>
+    </form>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <a class="footer-link" href="/">Kembali ke Status Kosan</a>
+</footer>
+{{end}}

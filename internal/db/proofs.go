@@ -1,0 +1,219 @@
+package db
+
+import (
+	"database/sql"
+	"errors"
+	"time"
+)
+
+const (
+	MethodBankTransfer = "bank_transfer"
+	MethodCash         = "cash"
+
+	ProofPendingOCR    = "PENDING_OCR"
+	ProofPendingManual = "PENDING_MANUAL"
+	ProofApproved      = "APPROVED"
+	ProofRejected      = "REJECTED"
+)
+
+type PaymentProof struct {
+	ID         int64
+	InvoiceID  string
+	PlaceSlug  string
+	PlaceName  string
+	RoomNumber string
+	TenantName string
+	AmountIDR  int
+	Method     string
+	FilePath   string
+	Status     string
+	OCRNote    string
+	ReviewedBy string
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	DeletedAt  *time.Time
+}
+
+func (s *Store) CreatePaymentProof(invoiceID, placeSlug, roomNumber, method, filePath string, expiresAt time.Time) (*PaymentProof, error) {
+	status := ProofPendingManual
+	if method == MethodBankTransfer {
+		status = ProofPendingOCR
+	}
+	res, err := s.DB.Exec(`
+		INSERT INTO payment_proofs (invoice_id, place_slug, room_number, method, file_path, status, expires_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+	`, invoiceID, normalizePlace(placeSlug), roomNumber, method, filePath, status, expiresAt.UTC())
+	if err != nil {
+		return nil, err
+	}
+	id, _ := res.LastInsertId()
+	return s.GetPaymentProof(id)
+}
+
+func (s *Store) GetPaymentProof(id int64) (*PaymentProof, error) {
+	var p PaymentProof
+	var deletedAt sql.NullTime
+	err := s.DB.QueryRow(`
+		SELECT p.id, p.invoice_id, p.place_slug, COALESCE(pl.name, p.place_slug),
+		       p.room_number, COALESCE(r.tenant_name, ''), COALESCE(i.amount_idr, 0),
+		       p.method, p.file_path, p.status, p.ocr_note, p.reviewed_by,
+		       p.created_at, p.expires_at, p.deleted_at
+		FROM payment_proofs p
+		LEFT JOIN places pl ON pl.slug = p.place_slug
+		LEFT JOIN rooms r ON r.place_slug = p.place_slug AND r.room_number = p.room_number
+		LEFT JOIN invoices i ON i.invoice_id = p.invoice_id
+		WHERE p.id = ?
+	`, id).Scan(
+		&p.ID, &p.InvoiceID, &p.PlaceSlug, &p.PlaceName,
+		&p.RoomNumber, &p.TenantName, &p.AmountIDR,
+		&p.Method, &p.FilePath, &p.Status, &p.OCRNote, &p.ReviewedBy,
+		&p.CreatedAt, &p.ExpiresAt, &deletedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if deletedAt.Valid {
+		t := deletedAt.Time
+		p.DeletedAt = &t
+	}
+	return &p, nil
+}
+
+func (s *Store) CountPendingProofs(placeSlug string) (int, error) {
+	var n int
+	var err error
+	if placeSlug != "" {
+		err = s.DB.QueryRow(`
+			SELECT COUNT(*) FROM payment_proofs
+			WHERE place_slug = ? AND status IN ('PENDING_MANUAL', 'PENDING_OCR')
+		`, placeSlug).Scan(&n)
+	} else {
+		err = s.DB.QueryRow(`
+			SELECT COUNT(*) FROM payment_proofs
+			WHERE status IN ('PENDING_MANUAL', 'PENDING_OCR')
+		`).Scan(&n)
+	}
+	return n, err
+}
+
+func (s *Store) ListPaymentProofs(placeSlug string, limit int) ([]PaymentProof, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if placeSlug != "" {
+		rows, err = s.DB.Query(`
+			SELECT p.id, p.invoice_id, p.place_slug, COALESCE(pl.name, p.place_slug),
+			       p.room_number, COALESCE(r.tenant_name, ''), COALESCE(i.amount_idr, 0),
+			       p.method, p.file_path, p.status, p.ocr_note, p.reviewed_by,
+			       p.created_at, p.expires_at, p.deleted_at
+			FROM payment_proofs p
+			LEFT JOIN places pl ON pl.slug = p.place_slug
+			LEFT JOIN rooms r ON r.place_slug = p.place_slug AND r.room_number = p.room_number
+			LEFT JOIN invoices i ON i.invoice_id = p.invoice_id
+			WHERE p.place_slug = ?
+			ORDER BY CASE p.status
+				WHEN 'PENDING_MANUAL' THEN 0
+				WHEN 'PENDING_OCR' THEN 1
+				ELSE 2
+			END, p.created_at DESC
+			LIMIT ?
+		`, placeSlug, limit)
+	} else {
+		rows, err = s.DB.Query(`
+			SELECT p.id, p.invoice_id, p.place_slug, COALESCE(pl.name, p.place_slug),
+			       p.room_number, COALESCE(r.tenant_name, ''), COALESCE(i.amount_idr, 0),
+			       p.method, p.file_path, p.status, p.ocr_note, p.reviewed_by,
+			       p.created_at, p.expires_at, p.deleted_at
+			FROM payment_proofs p
+			LEFT JOIN places pl ON pl.slug = p.place_slug
+			LEFT JOIN rooms r ON r.place_slug = p.place_slug AND r.room_number = p.room_number
+			LEFT JOIN invoices i ON i.invoice_id = p.invoice_id
+			ORDER BY CASE p.status
+				WHEN 'PENDING_MANUAL' THEN 0
+				WHEN 'PENDING_OCR' THEN 1
+				ELSE 2
+			END, p.created_at DESC
+			LIMIT ?
+		`, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []PaymentProof
+	for rows.Next() {
+		var p PaymentProof
+		var deletedAt sql.NullTime
+		if err := rows.Scan(
+			&p.ID, &p.InvoiceID, &p.PlaceSlug, &p.PlaceName,
+			&p.RoomNumber, &p.TenantName, &p.AmountIDR,
+			&p.Method, &p.FilePath, &p.Status, &p.OCRNote, &p.ReviewedBy,
+			&p.CreatedAt, &p.ExpiresAt, &deletedAt,
+		); err != nil {
+			return nil, err
+		}
+		if deletedAt.Valid {
+			t := deletedAt.Time
+			p.DeletedAt = &t
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UpdateProofOCRResult(id int64, status, note string) error {
+	_, err := s.DB.Exec(`
+		UPDATE payment_proofs
+		SET status = ?, ocr_note = ?
+		WHERE id = ? AND status = 'PENDING_OCR'
+	`, status, note, id)
+	return err
+}
+
+func (s *Store) ReviewPaymentProof(id int64, status, reviewer, note string) error {
+	_, err := s.DB.Exec(`
+		UPDATE payment_proofs
+		SET status = ?, reviewed_by = ?, ocr_note = CASE WHEN ? != '' THEN ? ELSE ocr_note END
+		WHERE id = ?
+	`, status, reviewer, note, note, id)
+	return err
+}
+
+func (s *Store) ListExpiredProofMedia(now time.Time) ([]PaymentProof, error) {
+	rows, err := s.DB.Query(`
+		SELECT id, file_path
+		FROM payment_proofs
+		WHERE deleted_at IS NULL AND file_path != '' AND expires_at <= ?
+	`, now.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []PaymentProof
+	for rows.Next() {
+		var p PaymentProof
+		if err := rows.Scan(&p.ID, &p.FilePath); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) MarkProofMediaDeleted(id int64, now time.Time) error {
+	_, err := s.DB.Exec(`
+		UPDATE payment_proofs
+		SET file_path = '', deleted_at = ?
+		WHERE id = ?
+	`, now.UTC(), id)
+	return err
+}

@@ -1,0 +1,1037 @@
+(function () {
+  "use strict";
+
+  // Safe HTTP response parser so non-JSON or 5xx errors always surface a readable message.
+  function parseResponse(res) {
+    return res.text().then(function (txt) {
+      var body = {};
+      try {
+        body = txt ? JSON.parse(txt) : {};
+      } catch (_) {
+        body = { error: txt ? txt.trim() : ("Terjadi kesalahan server (HTTP " + res.status + ").") };
+      }
+      if (!res.ok && !body.error) {
+        body.error = "Permintaan gagal (HTTP " + res.status + "). Coba lagi ya.";
+      }
+      return { ok: res.ok, status: res.status, body: body };
+    });
+  }
+
+  // Show error inside an open <dialog> so it is never hidden behind the modal backdrop.
+  function showDialogError(dlg, msg) {
+    if (!dlg) return false;
+    var box = dlg.querySelector("[data-dialog-error]");
+    if (!box) {
+      box = document.createElement("div");
+      box.className = "alert alert--error";
+      box.setAttribute("data-dialog-error", "");
+      box.setAttribute("role", "alert");
+      var h = dlg.querySelector("h2");
+      if (h && h.nextSibling) {
+        dlg.insertBefore(box, h.nextSibling);
+      } else {
+        dlg.prepend(box);
+      }
+    }
+    box.textContent = msg;
+    box.classList.remove("hidden");
+    box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    return true;
+  }
+
+  function clearDialogError(dlg) {
+    if (!dlg) return;
+    var box = dlg.querySelector("[data-dialog-error]");
+    if (box) {
+      box.textContent = "";
+      box.classList.add("hidden");
+    }
+  }
+
+  // Register lightweight service worker for PWA installability.
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("/sw.js").catch(function () {});
+    });
+  }
+
+  // Screen 1: Filter tabs on main room grid.
+  var filterBar = document.querySelector("[data-filter-bar]");
+  if (filterBar) {
+    var tabs = filterBar.querySelectorAll("[data-filter]");
+    var cards = document.querySelectorAll("[data-room-card]");
+    var emptyMsg = document.getElementById("filter-empty");
+
+    tabs.forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        var target = tab.getAttribute("data-filter");
+        tabs.forEach(function (t) {
+          t.setAttribute("aria-pressed", t === tab ? "true" : "false");
+        });
+        var visible = 0;
+        cards.forEach(function (card) {
+          var status = card.getAttribute("data-status");
+          var show = target === "all" || status === target;
+          card.classList.toggle("hidden", !show);
+          if (show) visible++;
+        });
+        if (emptyMsg) {
+          emptyMsg.classList.toggle("hidden", visible > 0);
+        }
+      });
+    });
+  }
+
+  // Screen 2: Unified tenant payment portal (place + room selector + QRIS / Bank Transfer / Cash).
+  var payForm = document.getElementById("pay-form");
+  if (payForm) {
+    var placeSlug = payForm.getAttribute("data-place") || "tempat-1";
+    var roomSelect = document.getElementById("room-select");
+    var selectedPriceEl = document.getElementById("selected-price");
+    var roomPaidNotice = document.getElementById("room-paid-notice");
+    var payFields = document.getElementById("pay-fields");
+    var phoneInput = document.getElementById("phone");
+    var phoneError = document.getElementById("phone-error");
+    var submitBtn = document.getElementById("pay-submit");
+    var errBox = document.getElementById("pay-error");
+    var bankPanel = document.getElementById("panel-bank-info");
+    var cashPanel = document.getElementById("panel-cash-info");
+    var uploadPanel = document.getElementById("panel-upload");
+    var uploadLabel = document.getElementById("upload-label");
+    var fileInput = document.getElementById("proof-file");
+    var previewImg = document.getElementById("proof-preview");
+    var stateA = document.getElementById("state-verify");
+    var stateB = document.getElementById("state-qris");
+    var stateProofSent = document.getElementById("state-proof-sent");
+    var proofSentMsg = document.getElementById("proof-sent-msg");
+    var stateC = document.getElementById("state-paid");
+    var qrImg = document.getElementById("qris-img");
+    var qrisBadge = document.getElementById("qris-badge");
+    var downloadLink = document.getElementById("qris-download");
+    var pollTimer = null;
+
+    function getSelectedMethod() {
+      var checked = payForm.querySelector('input[name="pay_method"]:checked');
+      return checked ? checked.value : "qris";
+    }
+
+    function syncRoomUI() {
+      if (!roomSelect) return;
+      var opt = roomSelect.options[roomSelect.selectedIndex];
+      if (!opt) return;
+      if (selectedPriceEl) selectedPriceEl.textContent = opt.getAttribute("data-price-fmt") || "";
+      var isPaid = opt.getAttribute("data-paid") === "true";
+      if (roomPaidNotice) roomPaidNotice.classList.toggle("hidden", !isPaid);
+      if (payFields) payFields.classList.toggle("hidden", isPaid);
+      errBox.classList.add("hidden");
+    }
+
+    function syncMethodUI() {
+      var method = getSelectedMethod();
+      bankPanel.classList.toggle("hidden", method !== "bank_transfer");
+      cashPanel.classList.toggle("hidden", method !== "cash");
+      uploadPanel.classList.toggle("hidden", method === "qris");
+      if (method === "qris") {
+        submitBtn.textContent = "Lanjut Bayar QRIS";
+      } else if (method === "bank_transfer") {
+        uploadLabel.textContent = "Upload Screenshot Bukti Transfer";
+        submitBtn.textContent = "Kirim Bukti Transfer";
+      } else {
+        uploadLabel.textContent = "Upload Foto Penyerahan Uang ke PIC";
+        submitBtn.textContent = "Kirim Foto Pembayaran Tunai";
+      }
+      errBox.classList.add("hidden");
+    }
+
+    if (roomSelect) roomSelect.addEventListener("change", syncRoomUI);
+    payForm.querySelectorAll('input[name="pay_method"]').forEach(function (r) {
+      r.addEventListener("change", syncMethodUI);
+    });
+    if (fileInput && previewImg) {
+      fileInput.addEventListener("change", function () {
+        var f = fileInput.files && fileInput.files[0];
+        if (!f) {
+          previewImg.classList.add("hidden");
+          return;
+        }
+        previewImg.src = URL.createObjectURL(f);
+        previewImg.classList.remove("hidden");
+      });
+    }
+    syncRoomUI();
+    syncMethodUI();
+
+    function clearPayErrors() {
+      errBox.textContent = "";
+      errBox.classList.add("hidden");
+      if (phoneError) {
+        phoneError.textContent = "";
+        phoneError.classList.add("hidden");
+      }
+      if (phoneInput) {
+        phoneInput.classList.remove("input--invalid");
+        phoneInput.removeAttribute("aria-invalid");
+      }
+    }
+
+    function showError(msg, isPhoneIssue) {
+      errBox.textContent = msg;
+      errBox.classList.remove("hidden");
+      if (isPhoneIssue && phoneInput) {
+        phoneInput.classList.add("input--invalid");
+        phoneInput.setAttribute("aria-invalid", "true");
+        if (phoneError) {
+          phoneError.textContent = msg;
+          phoneError.classList.remove("hidden");
+        }
+        phoneInput.scrollIntoView({ behavior: "smooth", block: "center" });
+        phoneInput.focus();
+      } else {
+        errBox.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    }
+
+    if (phoneInput) {
+      phoneInput.addEventListener("input", clearPayErrors);
+    }
+
+    function startPolling(roomNumber) {
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(function () {
+        fetch("/api/" + encodeURIComponent(placeSlug) + "/bayar/" + encodeURIComponent(roomNumber) + "/status", {
+          headers: { "Accept": "application/json" }
+        })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) {
+            if (data && data.status === "PAID") {
+              clearInterval(pollTimer);
+              stateB.classList.add("hidden");
+              stateC.classList.remove("hidden");
+            }
+          })
+          .catch(function () {});
+      }, 4000);
+    }
+
+    var qrisTimerEl = document.getElementById("qris-timer");
+    var qrisFeeBox = document.getElementById("qris-fee-breakdown");
+    var qrisActiveBlock = document.getElementById("qris-active-block");
+    var qrisExpiredBlock = document.getElementById("qris-expired-block");
+    var regenQRBtn = document.getElementById("btn-regenerate-qris");
+    var revealBankBtn = document.getElementById("btn-reveal-bank");
+    var bankLockedView = document.getElementById("bank-locked-view");
+    var bankRevealedView = document.getElementById("bank-revealed-view");
+    var bankRevealedLine = document.getElementById("bank-revealed-line");
+    var bankRevealedHolder = document.getElementById("bank-revealed-holder");
+    var countdownTimer = null;
+
+    function fmtIDR(n) {
+      return "Rp " + Number(n || 0).toLocaleString("id-ID");
+    }
+
+    function startQRISCountdown(expiresISO, serverNowISO) {
+      if (countdownTimer) clearInterval(countdownTimer);
+      var expMs = Date.parse(expiresISO);
+      var srvMs = Date.parse(serverNowISO) || Date.now();
+      var skewMs = Date.now() - srvMs;
+
+      function tick() {
+        var remainingSec = Math.floor((expMs - (Date.now() - skewMs)) / 1000);
+        if (remainingSec <= 0) {
+          clearInterval(countdownTimer);
+          if (pollTimer) clearInterval(pollTimer);
+          if (qrisTimerEl) qrisTimerEl.textContent = "Kedaluwarsa";
+          if (qrisActiveBlock) qrisActiveBlock.classList.add("hidden");
+          if (qrisExpiredBlock) qrisExpiredBlock.classList.remove("hidden");
+          if (qrImg) qrImg.src = "";
+          return;
+        }
+        var mins = Math.floor(remainingSec / 60);
+        var secs = remainingSec % 60;
+        if (qrisTimerEl) {
+          qrisTimerEl.textContent = "Berlaku " + String(mins).padStart(2, "0") + ":" + String(secs).padStart(2, "0");
+        }
+      }
+      tick();
+      countdownTimer = setInterval(tick, 1000);
+    }
+
+    if (regenQRBtn) {
+      regenQRBtn.addEventListener("click", function () {
+        if (qrisExpiredBlock) qrisExpiredBlock.classList.add("hidden");
+        if (qrisActiveBlock) qrisActiveBlock.classList.remove("hidden");
+        stateB.classList.add("hidden");
+        stateA.classList.remove("hidden");
+        payForm.requestSubmit();
+      });
+    }
+
+    if (revealBankBtn) {
+      revealBankBtn.addEventListener("click", function () {
+        clearPayErrors();
+        var roomNumber = roomSelect ? roomSelect.value : "";
+        var phone = (phoneInput.value || "").trim();
+        if (!phone) {
+          showError("Masukkan nomor HP kamu dulu untuk melihat rekening tujuan.", true);
+          return;
+        }
+        revealBankBtn.disabled = true;
+        revealBankBtn.textContent = "Memverifikasi nomor HP...";
+        fetch("/api/" + encodeURIComponent(placeSlug) + "/bayar/" + encodeURIComponent(roomNumber) + "/bank-info", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phone: phone })
+        })
+          .then(parseResponse)
+          .then(function (result) {
+            if (!result.ok) {
+              showError(result.body.error || "Gagal memuat rekening tujuan.", result.status === 401);
+              return;
+            }
+            if (bankRevealedLine) {
+              bankRevealedLine.textContent = result.body.bank_name + " · " + result.body.account_number;
+            }
+            if (bankRevealedHolder) {
+              bankRevealedHolder.textContent = "a.n. " + result.body.account_holder;
+            }
+            if (bankLockedView) bankLockedView.classList.add("hidden");
+            if (bankRevealedView) bankRevealedView.classList.remove("hidden");
+          })
+          .catch(function () {
+            showError("Koneksi terputus. Coba lagi ya.", false);
+          })
+          .finally(function () {
+            revealBankBtn.disabled = false;
+            revealBankBtn.textContent = "Verifikasi No. HP & Lihat Rekening";
+          });
+      });
+    }
+
+    payForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      clearPayErrors();
+      var roomNumber = roomSelect ? roomSelect.value : "";
+      var phone = (phoneInput.value || "").trim();
+      var method = getSelectedMethod();
+
+      if (!roomNumber) {
+        showError("Pilih nomor kamar dulu ya.", false);
+        return;
+      }
+      if (!phone) {
+        showError("Masukkan nomor HP kamu dulu ya.", true);
+        return;
+      }
+
+      if (method === "qris") {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Menyiapkan QRIS...";
+
+        fetch("/api/" + encodeURIComponent(placeSlug) + "/bayar/" + encodeURIComponent(roomNumber) + "/qris", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ phone: phone })
+        })
+          .then(parseResponse)
+          .then(function (result) {
+            if (!result.ok) {
+              var isPhoneErr = result.status === 401;
+              showError(result.body.error || "Gagal membuat QRIS. Coba lagi sebentar.", isPhoneErr);
+              return;
+            }
+            if (result.body.status === "PAID") {
+              stateA.classList.add("hidden");
+              stateC.classList.remove("hidden");
+              return;
+            }
+            if (qrisBadge) {
+              qrisBadge.textContent = "Kamar " + roomNumber + " · " + fmtIDR(result.body.total_amount_idr);
+            }
+            if (qrisFeeBox) {
+              qrisFeeBox.textContent =
+                "Tagihan Kos: " + fmtIDR(result.body.base_amount_idr) +
+                " + Biaya Admin QRIS: " + fmtIDR(result.body.admin_fee_idr) +
+                " = Total: " + fmtIDR(result.body.total_amount_idr);
+            }
+            if (qrisActiveBlock) qrisActiveBlock.classList.remove("hidden");
+            if (qrisExpiredBlock) qrisExpiredBlock.classList.add("hidden");
+            qrImg.src = result.body.qr_image_data_url;
+            downloadLink.href = result.body.qr_image_data_url;
+            downloadLink.download = "QRIS-Kamar-" + roomNumber + ".png";
+            stateA.classList.add("hidden");
+            stateB.classList.remove("hidden");
+            startPolling(roomNumber);
+            if (result.body.expires_at) {
+              startQRISCountdown(result.body.expires_at, result.body.server_now);
+            }
+          })
+          .catch(function () {
+            showError("Koneksi terputus. Cek internet kamu lalu coba lagi.", false);
+          })
+          .finally(function () {
+            submitBtn.disabled = false;
+            syncMethodUI();
+          });
+        return;
+      }
+
+      // Bank transfer or cash proof upload (multipart).
+      var file = fileInput && fileInput.files && fileInput.files[0];
+      if (!file) {
+        showError("Upload foto bukti pembayaran dulu ya.", false);
+        return;
+      }
+
+      var fd = new FormData();
+      fd.append("phone", phone);
+      fd.append("method", method);
+      fd.append("proof_image", file);
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Mengunggah & mengompres foto...";
+
+      fetch("/api/" + encodeURIComponent(placeSlug) + "/bayar/" + encodeURIComponent(roomNumber) + "/proof", {
+        method: "POST",
+        body: fd
+      })
+        .then(parseResponse)
+        .then(function (result) {
+          if (!result.ok) {
+            var isPhoneErr = result.status === 401;
+            showError(result.body.error || "Gagal mengirim bukti pembayaran.", isPhoneErr);
+            return;
+          }
+          if (result.body.status === "PAID") {
+            stateA.classList.add("hidden");
+            stateC.classList.remove("hidden");
+            return;
+          }
+          if (proofSentMsg) proofSentMsg.textContent = result.body.message || "Bukti pembayaran diterima.";
+          stateA.classList.add("hidden");
+          stateProofSent.classList.remove("hidden");
+        })
+        .catch(function () {
+          showError("Koneksi terputus. Cek internet kamu lalu coba lagi.", false);
+        })
+        .finally(function () {
+          submitBtn.disabled = false;
+          syncMethodUI();
+        });
+    });
+  }
+
+  // Admin verification queue (approve / reject bank transfer or cash proofs).
+  var verifyNotice = document.getElementById("verify-notice");
+  function showVerifyNotice(msg, isError) {
+    if (!verifyNotice) return;
+    verifyNotice.textContent = msg;
+    verifyNotice.className = "alert " + (isError ? "alert--error" : "alert--success");
+    verifyNotice.classList.remove("hidden");
+  }
+
+  document.querySelectorAll("[data-approve-proof]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var id = parseInt(btn.getAttribute("data-approve-proof"), 10);
+      btn.disabled = true;
+      fetch("/api/atur/proofs/approve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: id })
+      })
+        .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+        .then(function (res) {
+          if (!res.ok) {
+            showVerifyNotice(res.body.error || "Gagal mengonfirmasi pembayaran.", true);
+            btn.disabled = false;
+            return;
+          }
+          window.location.reload();
+        })
+        .catch(function () {
+          showVerifyNotice("Koneksi terputus.", true);
+          btn.disabled = false;
+        });
+    });
+  });
+
+  document.querySelectorAll("[data-reject-proof]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var id = parseInt(btn.getAttribute("data-reject-proof"), 10);
+      btn.disabled = true;
+      fetch("/api/atur/proofs/reject", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: id })
+      })
+        .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+        .then(function (res) {
+          if (!res.ok) {
+            showVerifyNotice(res.body.error || "Gagal menolak bukti pembayaran.", true);
+            btn.disabled = false;
+            return;
+          }
+          window.location.reload();
+        })
+        .catch(function () {
+          showVerifyNotice("Koneksi terputus.", true);
+          btn.disabled = false;
+        });
+    });
+  });
+
+  // Screen 3: Admin dialogs (Isi Kamar, Kosongkan, Ubah Harga).
+  var adminNotice = document.getElementById("admin-notice");
+  function showAdminNotice(msg, isError) {
+    if (!adminNotice) return;
+    adminNotice.textContent = msg;
+    adminNotice.className = "alert " + (isError ? "alert--error" : "alert--success");
+    adminNotice.classList.remove("hidden");
+  }
+
+  function bindDialogClose(dlg) {
+    if (!dlg) return;
+    dlg.querySelectorAll("[data-close-dialog]").forEach(function (btn) {
+      btn.addEventListener("click", function () { dlg.close(); });
+    });
+    dlg.addEventListener("click", function (e) {
+      if (e.target === dlg) dlg.close();
+    });
+  }
+
+  var assignDialog = document.getElementById("dialog-assign");
+  var vacateDialog = document.getElementById("dialog-vacate");
+  var priceDialog = document.getElementById("dialog-price");
+  bindDialogClose(assignDialog);
+  bindDialogClose(vacateDialog);
+  bindDialogClose(priceDialog);
+
+  document.querySelectorAll("[data-open-assign]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var room = btn.getAttribute("data-open-assign");
+      var place = btn.getAttribute("data-place") || "tempat-1";
+      document.getElementById("assign-room-title").textContent = "Isi Kamar " + room;
+      document.getElementById("assign-place-input").value = place;
+      document.getElementById("assign-room-input").value = room;
+      document.getElementById("assign-tenant-name").value = "";
+      document.getElementById("assign-phone").value = "";
+      document.getElementById("assign-due-day").value = btn.getAttribute("data-due-day") || "5";
+      assignDialog.showModal();
+    });
+  });
+
+  document.querySelectorAll("[data-open-vacate]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var room = btn.getAttribute("data-open-vacate");
+      var place = btn.getAttribute("data-place") || "tempat-1";
+      document.getElementById("vacate-place-input").value = place;
+      document.getElementById("vacate-room-input").value = room;
+      document.getElementById("vacate-confirm-text").textContent =
+        "Yakin mau kosongkan Kamar " + room + "? Data penghuni lama bakal dihapus dari kamar ini.";
+      vacateDialog.showModal();
+    });
+  });
+
+  document.querySelectorAll("[data-open-price]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var room = btn.getAttribute("data-open-price");
+      var place = btn.getAttribute("data-place") || "tempat-1";
+      document.getElementById("price-room-title").textContent = "Ubah Harga Kamar " + room;
+      document.getElementById("price-place-input").value = place;
+      document.getElementById("price-room-input").value = room;
+      document.getElementById("price-amount").value = btn.getAttribute("data-price") || "";
+      priceDialog.showModal();
+    });
+  });
+
+  function postAdminJSON(url, payload, dialog) {
+    clearDialogError(dialog);
+    return fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    })
+      .then(parseResponse)
+      .then(function (res) {
+        if (!res.ok) {
+          var msg = res.body.error || "Gagal menyimpan perubahan.";
+          if (!showDialogError(dialog, msg)) showAdminNotice(msg, true);
+          return;
+        }
+        if (dialog) dialog.close();
+        window.location.reload();
+      })
+      .catch(function () {
+        var msg = "Koneksi terputus. Cek internet lalu coba lagi.";
+        if (!showDialogError(dialog, msg)) showAdminNotice(msg, true);
+      });
+  }
+
+  var assignForm = document.getElementById("form-assign");
+  if (assignForm) {
+    assignForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      postAdminJSON("/api/atur/assign", {
+        place_slug: document.getElementById("assign-place-input").value,
+        room_number: document.getElementById("assign-room-input").value,
+        tenant_name: document.getElementById("assign-tenant-name").value.trim(),
+        phone: document.getElementById("assign-phone").value.trim(),
+        due_day: parseInt(document.getElementById("assign-due-day").value, 10)
+      }, assignDialog);
+    });
+  }
+
+  var vacateForm = document.getElementById("form-vacate");
+  if (vacateForm) {
+    vacateForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      postAdminJSON("/api/atur/vacate", {
+        place_slug: document.getElementById("vacate-place-input").value,
+        room_number: document.getElementById("vacate-room-input").value
+      }, vacateDialog);
+    });
+  }
+
+  var priceForm = document.getElementById("form-price");
+  if (priceForm) {
+    priceForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      postAdminJSON("/api/atur/price", {
+        place_slug: document.getElementById("price-place-input").value,
+        room_number: document.getElementById("price-room-input").value,
+        monthly_price: parseInt(document.getElementById("price-amount").value, 10)
+      }, priceDialog);
+    });
+  }
+
+  // Screen 4: Super Admin user & dynamic role permission management.
+  var userNotice = document.getElementById("user-notice");
+  function showUserNotice(msg, isError) {
+    if (!userNotice) return;
+    userNotice.textContent = msg;
+    userNotice.className = "alert " + (isError ? "alert--error" : "alert--success");
+    userNotice.classList.remove("hidden");
+  }
+
+  function postUserJSON(url, payload, dialog) {
+    clearDialogError(dialog);
+    return fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    })
+      .then(parseResponse)
+      .then(function (res) {
+        if (!res.ok) {
+          var msg = res.body.error || "Gagal menyimpan data pengguna.";
+          if (!showDialogError(dialog, msg)) showUserNotice(msg, true);
+          return;
+        }
+        if (dialog) dialog.close();
+        window.location.reload();
+      })
+      .catch(function () {
+        var msg = "Koneksi terputus. Cek internet lalu coba lagi.";
+        if (!showDialogError(dialog, msg)) showUserNotice(msg, true);
+      });
+  }
+
+  var selfPassDlg = document.getElementById("dialog-self-password");
+  var createUserDlg = document.getElementById("dialog-create-user");
+  var editUserDlg = document.getElementById("dialog-edit-user");
+  var deleteUserDlg = document.getElementById("dialog-delete-user");
+  bindDialogClose(selfPassDlg);
+  bindDialogClose(createUserDlg);
+  bindDialogClose(editUserDlg);
+  bindDialogClose(deleteUserDlg);
+
+  var openSelfPassBtn = document.getElementById("btn-open-self-password");
+  if (openSelfPassBtn && selfPassDlg) {
+    openSelfPassBtn.addEventListener("click", function () {
+      document.getElementById("form-self-password").reset();
+      selfPassDlg.showModal();
+    });
+  }
+
+  var selfPassForm = document.getElementById("form-self-password");
+  if (selfPassForm) {
+    selfPassForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var cur = document.getElementById("self-current-pass").value;
+      var next = document.getElementById("self-new-pass").value;
+      var confirm = document.getElementById("self-confirm-pass").value;
+      if (next !== confirm) {
+        showDialogError(selfPassDlg, "Konfirmasi kata sandi baru tidak sama.");
+        return;
+      }
+      clearDialogError(selfPassDlg);
+      fetch("/api/atur/me/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ current_password: cur, new_password: next })
+      })
+        .then(parseResponse)
+        .then(function (res) {
+          if (!res.ok) {
+            showDialogError(selfPassDlg, res.body.error || "Gagal mengganti kata sandi.");
+            return;
+          }
+          selfPassDlg.close();
+          showUserNotice("Kata sandi Super Admin berhasil diperbarui.", false);
+        })
+        .catch(function () {
+          showDialogError(selfPassDlg, "Koneksi terputus. Coba lagi.");
+        });
+    });
+  }
+
+  var openCreateBtn = document.getElementById("btn-open-create-user");
+  if (openCreateBtn && createUserDlg) {
+    openCreateBtn.addEventListener("click", function () {
+      document.getElementById("form-create-user").reset();
+      document.getElementById("new-role-name").value = "pic";
+      createUserDlg.showModal();
+    });
+  }
+
+  var rolePreset = document.getElementById("new-role-preset");
+  if (rolePreset) {
+    rolePreset.addEventListener("change", function () {
+      var val = rolePreset.value;
+      var roleInput = document.getElementById("new-role-name");
+      var boxes = document.querySelectorAll('#form-create-user input[name="perms"]');
+      if (val === "pic") {
+        roleInput.value = "pic";
+        boxes.forEach(function (b) {
+          b.checked = b.value === "dashboard.view" || b.value === "room.manage";
+        });
+      } else if (val === "viewer") {
+        roleInput.value = "viewer";
+        boxes.forEach(function (b) {
+          b.checked = b.value === "dashboard.view";
+        });
+      } else {
+        roleInput.value = "";
+        roleInput.focus();
+      }
+    });
+  }
+
+  var createUserForm = document.getElementById("form-create-user");
+  if (createUserForm) {
+    createUserForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var perms = [];
+      createUserForm.querySelectorAll('input[name="perms"]:checked').forEach(function (b) {
+        perms.push(b.value);
+      });
+      postUserJSON("/api/atur/users", {
+        username: document.getElementById("new-username").value.trim(),
+        password: document.getElementById("new-password").value,
+        role: document.getElementById("new-role-name").value.trim(),
+        place_slug: document.getElementById("new-user-place").value,
+        default_view: document.getElementById("new-user-view").value,
+        permissions: perms
+      }, createUserDlg);
+    });
+  }
+
+  document.querySelectorAll("[data-open-edit-user]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var id = btn.getAttribute("data-open-edit-user");
+      var uname = btn.getAttribute("data-username");
+      var role = btn.getAttribute("data-role");
+      var place = btn.getAttribute("data-place") || "tempat-1";
+      var view = btn.getAttribute("data-view") || "kamar";
+      var active = btn.getAttribute("data-active") === "true";
+      var perms = (btn.getAttribute("data-perms") || "").split(",").filter(Boolean);
+
+      document.getElementById("edit-user-title").textContent = "Atur Akses & Sandi · " + uname;
+      document.getElementById("edit-user-id").value = id;
+      document.getElementById("edit-role-name").value = role;
+      document.getElementById("edit-user-place").value = place;
+      document.getElementById("edit-user-view").value = view;
+      document.getElementById("edit-user-active").checked = active;
+      document.getElementById("edit-user-password").value = "";
+      document.querySelectorAll('#form-edit-user input[name="edit_perms"]').forEach(function (b) {
+        b.checked = perms.indexOf(b.value) !== -1;
+      });
+      editUserDlg.showModal();
+    });
+  });
+
+  var editUserForm = document.getElementById("form-edit-user");
+  if (editUserForm) {
+    editUserForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var perms = [];
+      editUserForm.querySelectorAll('input[name="edit_perms"]:checked').forEach(function (b) {
+        perms.push(b.value);
+      });
+      postUserJSON("/api/atur/users/update", {
+        id: parseInt(document.getElementById("edit-user-id").value, 10),
+        role: document.getElementById("edit-role-name").value.trim(),
+        place_slug: document.getElementById("edit-user-place").value,
+        default_view: document.getElementById("edit-user-view").value,
+        permissions: perms,
+        is_active: document.getElementById("edit-user-active").checked,
+        password: document.getElementById("edit-user-password").value
+      }, editUserDlg);
+    });
+  }
+
+  document.querySelectorAll("[data-open-delete-user]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var id = btn.getAttribute("data-open-delete-user");
+      var uname = btn.getAttribute("data-username");
+      document.getElementById("delete-user-id").value = id;
+      document.getElementById("delete-user-text").textContent =
+        "Yakin mau hapus pengguna \"" + uname + "\"? Akun ini tidak akan bisa login lagi.";
+      deleteUserDlg.showModal();
+    });
+  });
+
+  var deleteUserForm = document.getElementById("form-delete-user");
+  if (deleteUserForm) {
+    deleteUserForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      postUserJSON("/api/atur/users/delete", {
+        id: parseInt(document.getElementById("delete-user-id").value, 10)
+      }, deleteUserDlg);
+    });
+  }
+
+  // Shared Admin Hamburger Menu Drawer.
+  var menuDrawer = document.getElementById("admin-menu-drawer");
+  bindDialogClose(menuDrawer);
+  document.querySelectorAll("[data-open-menu]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!menuDrawer) return;
+      btn.setAttribute("aria-expanded", "true");
+      menuDrawer.showModal();
+    });
+  });
+  if (menuDrawer) {
+    menuDrawer.addEventListener("close", function () {
+      document.querySelectorAll("[data-open-menu]").forEach(function (btn) {
+        btn.setAttribute("aria-expanded", "false");
+      });
+    });
+  }
+
+  // Super Admin Bank Accounts CRUD (/atur/bank).
+  var bankNotice = document.getElementById("bank-notice");
+  function showBankNotice(msg, isError) {
+    if (!bankNotice) return;
+    bankNotice.textContent = msg;
+    bankNotice.className = "alert " + (isError ? "alert--error" : "alert--success");
+    bankNotice.classList.remove("hidden");
+  }
+  var createBankDlg = document.getElementById("dialog-create-bank");
+  bindDialogClose(createBankDlg);
+  var openBankBtn = document.getElementById("btn-open-create-bank");
+  if (openBankBtn && createBankDlg) {
+    openBankBtn.addEventListener("click", function () {
+      clearDialogError(createBankDlg);
+      document.getElementById("form-create-bank").reset();
+      createBankDlg.showModal();
+    });
+  }
+  var createBankForm = document.getElementById("form-create-bank");
+  if (createBankForm) {
+    createBankForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      clearDialogError(createBankDlg);
+      fetch("/api/atur/bank", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          bank_name: document.getElementById("bank-name").value.trim(),
+          account_number: document.getElementById("bank-number").value.trim(),
+          account_holder: document.getElementById("bank-holder").value.trim(),
+          make_active: document.getElementById("bank-make-active").checked
+        })
+      })
+        .then(parseResponse)
+        .then(function (res) {
+          if (!res.ok) {
+            showDialogError(createBankDlg, res.body.error || "Gagal menyimpan rekening.");
+            return;
+          }
+          createBankDlg.close();
+          window.location.reload();
+        })
+        .catch(function () {
+          showDialogError(createBankDlg, "Koneksi terputus. Coba lagi.");
+        });
+    });
+  }
+  document.querySelectorAll("[data-activate-bank]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      btn.disabled = true;
+      fetch("/api/atur/bank/activate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: parseInt(btn.getAttribute("data-activate-bank"), 10) })
+      })
+        .then(parseResponse)
+        .then(function (res) {
+          if (!res.ok) {
+            showBankNotice(res.body.error || "Gagal mengaktifkan rekening.", true);
+            btn.disabled = false;
+            return;
+          }
+          window.location.reload();
+        })
+        .catch(function () {
+          showBankNotice("Koneksi terputus.", true);
+          btn.disabled = false;
+        });
+    });
+  });
+  document.querySelectorAll("[data-delete-bank]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var label = btn.getAttribute("data-bank-label") || "rekening ini";
+      if (!window.confirm("Yakin mau hapus " + label + "?")) return;
+      btn.disabled = true;
+      fetch("/api/atur/bank/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: parseInt(btn.getAttribute("data-delete-bank"), 10) })
+      })
+        .then(parseResponse)
+        .then(function (res) {
+          if (!res.ok) {
+            showBankNotice(res.body.error || "Gagal menghapus rekening.", true);
+            btn.disabled = false;
+            return;
+          }
+          window.location.reload();
+        })
+        .catch(function () {
+          showBankNotice("Koneksi terputus.", true);
+          btn.disabled = false;
+        });
+    });
+  });
+
+  // Super Admin Places & Rooms CRUD.
+  var createPlaceDlg = document.getElementById("dialog-create-place");
+  var editPlaceDlg = document.getElementById("dialog-edit-place");
+  var createRoomDlg = document.getElementById("dialog-create-room");
+  bindDialogClose(createPlaceDlg);
+  bindDialogClose(editPlaceDlg);
+  bindDialogClose(createRoomDlg);
+
+  var openPlaceBtn = document.getElementById("btn-open-create-place");
+  if (openPlaceBtn && createPlaceDlg) {
+    openPlaceBtn.addEventListener("click", function () {
+      clearDialogError(createPlaceDlg);
+      document.getElementById("form-create-place").reset();
+      createPlaceDlg.showModal();
+    });
+  }
+  var createPlaceForm = document.getElementById("form-create-place");
+  if (createPlaceForm) {
+    createPlaceForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      clearDialogError(createPlaceDlg);
+      fetch("/api/atur/places", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: document.getElementById("place-name-input").value.trim(),
+          slug: document.getElementById("place-slug-input").value.trim().toLowerCase()
+        })
+      })
+        .then(parseResponse)
+        .then(function (res) {
+          if (!res.ok) {
+            showDialogError(createPlaceDlg, res.body.error || "Gagal menambah lokasi.");
+            return;
+          }
+          createPlaceDlg.close();
+          window.location.reload();
+        })
+        .catch(function () { showDialogError(createPlaceDlg, "Koneksi terputus."); });
+    });
+  }
+  document.querySelectorAll("[data-open-edit-place]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      clearDialogError(editPlaceDlg);
+      document.getElementById("edit-place-slug").value = btn.getAttribute("data-open-edit-place");
+      document.getElementById("edit-place-name").value = btn.getAttribute("data-place-name") || "";
+      editPlaceDlg.showModal();
+    });
+  });
+  var editPlaceForm = document.getElementById("form-edit-place");
+  if (editPlaceForm) {
+    editPlaceForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      clearDialogError(editPlaceDlg);
+      fetch("/api/atur/places/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slug: document.getElementById("edit-place-slug").value,
+          name: document.getElementById("edit-place-name").value.trim()
+        })
+      })
+        .then(parseResponse)
+        .then(function (res) {
+          if (!res.ok) {
+            showDialogError(editPlaceDlg, res.body.error || "Gagal mengubah lokasi.");
+            return;
+          }
+          editPlaceDlg.close();
+          window.location.reload();
+        })
+        .catch(function () { showDialogError(editPlaceDlg, "Koneksi terputus."); });
+    });
+  }
+
+  var openRoomBtn = document.getElementById("btn-open-create-room");
+  if (openRoomBtn && createRoomDlg) {
+    openRoomBtn.addEventListener("click", function () {
+      clearDialogError(createRoomDlg);
+      document.getElementById("form-create-room").reset();
+      document.getElementById("new-room-place").value = openRoomBtn.getAttribute("data-place") || "tempat-1";
+      createRoomDlg.showModal();
+    });
+  }
+  var createRoomForm = document.getElementById("form-create-room");
+  if (createRoomForm) {
+    createRoomForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      clearDialogError(createRoomDlg);
+      fetch("/api/atur/rooms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          place_slug: document.getElementById("new-room-place").value,
+          room_number: document.getElementById("new-room-number").value.trim(),
+          floor: parseInt(document.getElementById("new-room-floor").value, 10),
+          monthly_price: parseInt(document.getElementById("new-room-price").value, 10),
+          due_day: parseInt(document.getElementById("new-room-due").value, 10)
+        })
+      })
+        .then(parseResponse)
+        .then(function (res) {
+          if (!res.ok) {
+            showDialogError(createRoomDlg, res.body.error || "Gagal menambah kamar.");
+            return;
+          }
+          createRoomDlg.close();
+          window.location.reload();
+        })
+        .catch(function () { showDialogError(createRoomDlg, "Koneksi terputus."); });
+    });
+  }
+  document.querySelectorAll("[data-delete-room]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var room = btn.getAttribute("data-delete-room");
+      var place = btn.getAttribute("data-place");
+      if (!window.confirm("Yakin mau hapus Kamar " + room + "?")) return;
+      postAdminJSON("/api/atur/rooms/delete", { place_slug: place, room_number: room }, null);
+    });
+  });
+})();

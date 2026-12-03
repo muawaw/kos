@@ -1,0 +1,372 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/muawaw/kos/internal/db"
+	"github.com/muawaw/kos/internal/ocr"
+	"github.com/muawaw/kos/internal/storage"
+)
+
+type BankInfo struct {
+	BankName      string
+	AccountNumber string
+	AccountHolder string
+}
+
+func (s *Server) handleLegacyBayarRedirect(w http.ResponseWriter, r *http.Request) {
+	room := strings.TrimSpace(r.PathValue("room"))
+	if room != "" {
+		http.Redirect(w, r, "/"+db.DefaultPlaceSlug+"/bayar/"+room, http.StatusFound)
+		return
+	}
+	http.Redirect(w, r, "/"+db.DefaultPlaceSlug+"/bayar", http.StatusFound)
+}
+
+func (s *Server) handleBayarPage(w http.ResponseWriter, r *http.Request) {
+	placeSlug := strings.TrimSpace(r.PathValue("place"))
+	selectedRoom := strings.TrimSpace(r.PathValue("room"))
+	now := s.now()
+	period := now.Format("2006-01")
+
+	place, err := s.db.GetPlace(placeSlug)
+	if err != nil {
+		http.Error(w, "Gagal memuat lokasi kosan.", http.StatusInternalServerError)
+		return
+	}
+	if place == nil {
+		s.render(w, http.StatusNotFound, "bayar.html", map[string]any{
+			"Title":     "Lokasi Tidak Ditemukan",
+			"PlaceSlug": placeSlug,
+			"NotFound":  true,
+		})
+		return
+	}
+
+	allRooms, err := s.db.ListRoomStatuses(place.Slug, period)
+	if err != nil {
+		http.Error(w, "Gagal memuat data kamar.", http.StatusInternalServerError)
+		return
+	}
+
+	var occupiedRooms []db.RoomStatus
+	var preselected *db.RoomStatus
+	for i := range allRooms {
+		rm := allRooms[i]
+		if rm.IsOccupied {
+			occupiedRooms = append(occupiedRooms, rm)
+		}
+		if selectedRoom != "" && rm.RoomNumber == selectedRoom {
+			copyRm := rm
+			preselected = &copyRm
+		}
+	}
+
+	notFound := selectedRoom != "" && preselected == nil
+	isVacant := preselected != nil && !preselected.IsOccupied
+	isAlreadyPaid := preselected != nil && preselected.IsOccupied && preselected.InvoiceStatus == "PAID"
+
+	defaultRoom := selectedRoom
+	defaultAmount := 0
+	if preselected != nil && preselected.IsOccupied {
+		defaultAmount = preselected.MonthlyPrice
+	} else if selectedRoom == "" && len(occupiedRooms) > 0 {
+		for _, rm := range occupiedRooms {
+			if rm.InvoiceStatus != "PAID" {
+				defaultRoom = rm.RoomNumber
+				defaultAmount = rm.MonthlyPrice
+				break
+			}
+		}
+		if defaultRoom == "" {
+			defaultRoom = occupiedRooms[0].RoomNumber
+			defaultAmount = occupiedRooms[0].MonthlyPrice
+		}
+	}
+
+	title := "Bayar " + place.Name + " · " + FormatPeriodLabel(now)
+	if selectedRoom != "" {
+		title = "Bayar " + place.Name + " · Kamar " + selectedRoom
+	}
+
+	s.render(w, http.StatusOK, "bayar.html", map[string]any{
+		"Title":         title,
+		"Place":         place,
+		"PlaceSlug":     place.Slug,
+		"SelectedRoom":  defaultRoom,
+		"RoomNumber":    selectedRoom,
+		"PeriodLabel":   FormatPeriodLabel(now),
+		"AmountIDR":     defaultAmount,
+		"OccupiedRooms": occupiedRooms,
+		"NotFound":      notFound,
+		"IsVacant":      isVacant,
+		"IsAlreadyPaid": isAlreadyPaid,
+	})
+}
+
+func (s *Server) handleUploadProof(w http.ResponseWriter, r *http.Request) {
+	if !s.limiter.Allow(clientIP(r)) {
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{
+			"error": "Terlalu banyak percobaan. Tunggu 1 menit lalu coba lagi ya.",
+		})
+		return
+	}
+	if s.media == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Penyimpanan gambar belum siap."})
+		return
+	}
+
+	placeSlug := strings.TrimSpace(r.PathValue("place"))
+	roomNum := strings.TrimSpace(r.PathValue("room"))
+	r.Body = http.MaxBytesReader(w, r.Body, storage.MaxUploadBytes+64*1024)
+	if err := r.ParseMultipartForm(storage.MaxUploadBytes); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": "Ukuran foto terlalu besar (maksimal 10 MB) atau format tidak valid.",
+		})
+		return
+	}
+
+	phone := strings.TrimSpace(r.FormValue("phone"))
+	method := strings.TrimSpace(r.FormValue("method"))
+	if method != db.MethodBankTransfer && method != db.MethodCash {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Metode pembayaran tidak valid."})
+		return
+	}
+
+	room, err := s.db.GetRoom(placeSlug, roomNum)
+	if err != nil || room == nil || !room.IsOccupied {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "Kamar ini tidak tersedia untuk pembayaran."})
+		return
+	}
+
+	matched, err := s.vault.VerifyTenantPhone(placeSlug, roomNum, phone)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Gagal memverifikasi nomor HP."})
+		return
+	}
+	if !matched {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{
+			"error": "Nomor HP nggak cocok sama data kamar ini. Coba cek lagi atau hubungi penjaga kos.",
+		})
+		return
+	}
+
+	now := s.now()
+	inv, err := s.db.GetOrCreateInvoice(room, now)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Gagal menyiapkan tagihan."})
+		return
+	}
+	if inv.Status == "PAID" {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "PAID"})
+		return
+	}
+
+	file, _, err := r.FormFile("proof_image")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Upload foto bukti pembayaran dulu ya."})
+		return
+	}
+	defer file.Close()
+
+	relPath, expiresAt, err := s.media.SaveCompressed(file, now)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	proof, err := s.db.CreatePaymentProof(inv.InvoiceID, placeSlug, room.RoomNumber, method, relPath, expiresAt)
+	if err != nil {
+		_ = s.media.Delete(relPath)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Gagal menyimpan bukti pembayaran."})
+		return
+	}
+
+	if method == db.MethodBankTransfer {
+		go s.runAsyncOCR(proof.ID, inv.InvoiceID, inv.AmountIDR, relPath)
+		writeJSON(w, http.StatusAccepted, map[string]any{
+			"status":   proof.Status,
+			"proof_id": proof.ID,
+			"message":  "Bukti transfer diterima! Sistem sedang mengecek bukti transfer di latar belakang, verifikasi biasanya butuh 5 sampai 10 menit.",
+		})
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"status":   proof.Status,
+		"proof_id": proof.ID,
+		"message":  "Foto penyerahan tunai diterima! Verifikasi pembayaran tunai butuh waktu karena pemilik kos harus cek dan konfirmasi manual dulu ya.",
+	})
+}
+
+func (s *Server) runAsyncOCR(proofID int64, invoiceID string, amountIDR int, relPath string) {
+	abs, err := s.media.AbsPath(relPath)
+	if err != nil {
+		_ = s.db.UpdateProofOCRResult(proofID, db.ProofPendingManual, "Gagal membaca path gambar.")
+		return
+	}
+	res := ocr.VerifyTransferScreenshot(context.Background(), abs, amountIDR)
+	if res.Matched {
+		if _, err := s.db.MarkInvoicePaid(invoiceID, "OCR-BANK", s.now()); err != nil {
+			log.Printf("ocr auto-paid db error proof=%d: %v", proofID, err)
+			_ = s.db.UpdateProofOCRResult(proofID, db.ProofPendingManual, res.Summary+" (gagal update otomatis)")
+			return
+		}
+		_ = s.db.ReviewPaymentProof(proofID, db.ProofApproved, "system_ocr", res.Summary)
+		return
+	}
+	_ = s.db.UpdateProofOCRResult(proofID, db.ProofPendingManual, res.Summary)
+}
+
+func (s *Server) handleAdminVerifikasiPage(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.authenticatedUser(r)
+	if !ok {
+		http.Redirect(w, r, "/atur", http.StatusSeeOther)
+		return
+	}
+	if !u.HasPermission(db.PermPaymentVerify) {
+		http.Error(w, "Akses ditolak: akun ini tidak punya izin verifikasi pembayaran.", http.StatusForbidden)
+		return
+	}
+
+	filterPlace := strings.TrimSpace(r.URL.Query().Get("place"))
+	if !u.IsSuperAdmin() {
+		filterPlace = u.PlaceSlug
+	}
+	places, _ := s.db.ListPlaces()
+	proofs, err := s.db.ListPaymentProofs(filterPlace, 60)
+	if err != nil {
+		http.Error(w, "Gagal memuat daftar verifikasi.", http.StatusInternalServerError)
+		return
+	}
+	s.render(w, http.StatusOK, "admin_verifikasi.html", map[string]any{
+		"Title":        "Verifikasi Pembayaran",
+		"CurrentUser":  u,
+		"IsSuperAdmin": u.IsSuperAdmin(),
+		"CanPrintQR":   u.HasPermission(db.PermQRPrint),
+		"Places":       places,
+		"ActivePlace":  filterPlace,
+		"Proofs":       proofs,
+	})
+}
+
+func (s *Server) handleProofImage(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.authenticatedUser(r)
+	if !ok {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if !u.HasPermission(db.PermPaymentVerify) {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	proof, err := s.db.GetPaymentProof(id)
+	if err != nil || proof == nil || proof.FilePath == "" || proof.DeletedAt != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if !u.CanAccessPlace(proof.PlaceSlug) {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	abs, err := s.media.AbsPath(proof.FilePath)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if _, err := os.Stat(abs); err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "private, max-age=300")
+	http.ServeFile(w, r, abs)
+}
+
+func (s *Server) handleApproveProof(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.authenticatedUser(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
+		return
+	}
+	if !u.HasPermission(db.PermPaymentVerify) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akun ini tidak punya izin konfirmasi pembayaran."})
+		return
+	}
+	var req struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
+		return
+	}
+	proof, err := s.db.GetPaymentProof(req.ID)
+	if err != nil || proof == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "Bukti pembayaran tidak ditemukan."})
+		return
+	}
+	if !u.CanAccessPlace(proof.PlaceSlug) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Tidak punya akses ke lokasi kos ini."})
+		return
+	}
+	ref := "MANUAL-" + strings.ToUpper(proof.Method)
+	if _, err := s.db.MarkInvoicePaid(proof.InvoiceID, ref, s.now()); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Gagal menandai tagihan lunas."})
+		return
+	}
+	if err := s.db.ReviewPaymentProof(proof.ID, db.ProofApproved, u.Username, "Dikonfirmasi manual oleh "+u.Username); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Gagal menyimpan status verifikasi."})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
+}
+
+func (s *Server) handleRejectProof(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.authenticatedUser(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
+		return
+	}
+	if !u.HasPermission(db.PermPaymentVerify) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akun ini tidak punya izin menolak bukti pembayaran."})
+		return
+	}
+	var req struct {
+		ID   int64  `json:"id"`
+		Note string `json:"note"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
+		return
+	}
+	proof, err := s.db.GetPaymentProof(req.ID)
+	if err != nil || proof == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "Bukti pembayaran tidak ditemukan."})
+		return
+	}
+	if !u.CanAccessPlace(proof.PlaceSlug) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Tidak punya akses ke lokasi kos ini."})
+		return
+	}
+	note := strings.TrimSpace(req.Note)
+	if note == "" {
+		note = "Ditolak oleh " + u.Username
+	}
+	if err := s.db.ReviewPaymentProof(req.ID, db.ProofRejected, u.Username, note); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Gagal menolak bukti pembayaran."})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
+}

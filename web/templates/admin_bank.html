@@ -1,0 +1,100 @@
+{{define "content"}}
+<header class="site-header">
+  <div class="container header-inner">
+    <div class="header-left">
+      <a class="btn btn--secondary btn--sm" href="/atur" aria-label="Kembali ke Dashboard">&#8592; Kembali</a>
+      <div>
+        <h1>Rekening Bank Transfer</h1>
+        <p class="helper" style="margin:2px 0 0;">Terenkripsi AES-256-GCM · Hanya 1 rekening aktif</p>
+      </div>
+    </div>
+    <button type="button" class="btn btn--secondary" data-open-menu aria-expanded="false">&#9776; Menu</button>
+  </div>
+</header>
+
+<main class="container">
+  <div class="toolbar">
+    <p class="helper" style="margin:0;">
+      Nomor rekening disimpan terenkripsi di server dan hanya tampil ke penghuni setelah nomor HP terverifikasi.
+    </p>
+    <button type="button" class="btn btn--primary" id="btn-open-create-bank">+ Tambah Rekening</button>
+  </div>
+
+  <div id="bank-notice" class="alert hidden" role="status" aria-live="polite"></div>
+
+  {{if eq (len .Banks) 0}}
+  <div class="empty-state" role="status">
+    <p>Belum ada rekening bank tersimpan. Tambahkan rekening agar penghuni bisa membayar via Transfer Bank.</p>
+  </div>
+  {{else}}
+  <section class="admin-list" aria-label="Daftar rekening bank">
+    {{range .Banks}}
+    <div class="admin-row">
+      <div class="admin-row__info">
+        <div class="user-row__head">
+          <h2 class="room-card__name">{{.BankName}} · <span class="num">{{.AccountMasked}}</span></h2>
+          {{if .IsActive}}
+            <span class="badge badge--paid">&#10003; AKTIF</span>
+          {{else}}
+            <span class="badge badge--vacant">NONAKTIF</span>
+          {{end}}
+        </div>
+        <p class="room-card__meta">a.n. {{.AccountHolder}}</p>
+      </div>
+      <div class="admin-row__actions">
+        {{if not .IsActive}}
+        <button type="button" class="btn btn--primary" data-activate-bank="{{.ID}}">Jadikan Aktif</button>
+        {{end}}
+        <button type="button" class="btn btn--danger" data-delete-bank="{{.ID}}" data-bank-label="{{.BankName}} ({{.AccountMasked}})">Hapus</button>
+      </div>
+    </div>
+    {{end}}
+  </section>
+  {{end}}
+</main>
+
+<dialog id="dialog-create-bank" class="sheet" aria-labelledby="create-bank-title">
+  <h2 id="create-bank-title">Tambah Rekening Bank</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <form id="form-create-bank">
+    <div class="field">
+      <label for="bank-name">Nama Bank</label>
+      <input id="bank-name" name="bank_name" type="text" placeholder="Contoh: BCA, Mandiri, BNI, SeaBank" required>
+    </div>
+    <div class="field">
+      <label for="bank-number">Nomor Rekening</label>
+      <input id="bank-number" name="account_number" type="text" inputmode="numeric" autocomplete="off" placeholder="Contoh: 1234567890" required>
+      <p class="helper">Langsung dienkripsi di server; halaman admin hanya menampilkan 4 digit terakhir.</p>
+    </div>
+    <div class="field">
+      <label for="bank-holder">Nama Pemilik Rekening (Atas Nama)</label>
+      <input id="bank-holder" name="account_holder" type="text" placeholder="Contoh: Budi Santoso" required>
+    </div>
+    <div class="field">
+      <label class="check-row"><input type="checkbox" id="bank-make-active" checked> Langsung jadikan rekening aktif</label>
+    </div>
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--primary">Simpan Rekening</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="admin-menu-drawer" class="drawer" aria-label="Menu navigasi admin">
+  <div class="drawer__head">
+    <strong>Menu Super Admin</strong>
+    <button type="button" class="btn btn--secondary btn--sm" data-close-dialog>Tutup</button>
+  </div>
+  <nav class="drawer__nav">
+    <a class="drawer__link" href="/atur">Dashboard Lokasi</a>
+    <a class="drawer__link" href="/atur/verifikasi">Verifikasi Pembayaran</a>
+    <a class="drawer__link" href="/atur/print-qr">Stiker QR Pintu</a>
+    <a class="drawer__link drawer__link--active" href="/atur/bank" aria-current="page">Rekening Bank Transfer</a>
+    <a class="drawer__link" href="/atur/users">Pengguna &amp; Role</a>
+    <a class="drawer__link" href="/" target="_blank" rel="noopener">Home (Tampilan Publik) &#8599;</a>
+    <form method="POST" action="/atur/logout" style="margin:8px 0 0;">
+      <button type="submit" class="btn btn--danger btn--full">Keluar</button>
+    </form>
+  </nav>
+</dialog>
+{{end}}
