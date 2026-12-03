@@ -97,22 +97,19 @@ echo "[4/4] Swapping binary, initializing DB if empty, and restarting services..
 ADMIN_USER_VAL="${ADMIN_USER:-owner}"
 ADMIN_PASS_VAL="${ADMIN_PASS:-}"
 
-ssh -t "${SSH_OPTS[@]}" "${VPS_HOST}" bash -s <<EOF
-set -euo pipefail
+REMOTE_CMD="set -euo pipefail
 sudo install -o www-data -g www-data -m 0755 /tmp/kosan.new /opt/kosan/kosan.new
 sudo mv /opt/kosan/kosan.new /opt/kosan/kosan
 rm -f /tmp/kosan.new
-
 if ! sudo test -f /opt/kosan/data/kosan.db; then
-  if [ -z "${ADMIN_PASS_VAL}" ]; then
-    echo "Initial admin password not set; skipping --init-admin (run manually or set ADMIN_PASS in .env.deploy)."
-  else
-    cd /opt/kosan
-    sudo -u www-data ./kosan --init-admin --admin-user "${ADMIN_USER_VAL}" --admin-pass "${ADMIN_PASS_VAL}"
+  if [ -n '${ADMIN_PASS_VAL}' ]; then
+    cd /opt/kosan && sudo -u www-data ./kosan --init-admin --admin-user '${ADMIN_USER_VAL}' --admin-pass '${ADMIN_PASS_VAL}'
     sudo chmod 600 /opt/kosan/data/tenants.json
+  else
+    echo 'Initial admin password not set; skipping --init-admin (set ADMIN_PASS in .env.deploy or run manually).'
   fi
 fi
-
 sudo systemctl restart kosan caddy
-sudo systemctl status kosan caddy --no-pager -l
-EOF
+sudo systemctl status kosan caddy --no-pager -l"
+
+ssh -t "${SSH_OPTS[@]}" "${VPS_HOST}" "${REMOTE_CMD}"
