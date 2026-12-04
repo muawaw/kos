@@ -5,7 +5,7 @@
       <a class="btn btn--secondary btn--sm" href="/atur" aria-label="Kembali ke Dashboard">&#8592; Kembali</a>
       <div>
         <h1>Notifikasi WhatsApp Admin</h1>
-        <p class="helper" style="margin:2px 0 0;">Penerima alert saat ada bukti pembayaran menunggu verifikasi.</p>
+        <p class="helper" style="margin:2px 0 0;">Penerima notifikasi transaksi pembayaran (berhasil, ditolak, maupun menunggu verifikasi).</p>
       </div>
     </div>
     <button type="button" class="btn btn--secondary" data-open-menu aria-expanded="false">&#9776; Menu</button>
@@ -21,7 +21,7 @@
 
   <div class="toolbar">
     <p class="helper" style="margin:0;">
-      Semua nomor aktif di bawah ini akan dikirimi WhatsApp otomatis ketika ada bukti transfer atau pembayaran tunai yang perlu dicek manual.
+      Semua nomor aktif di bawah ini akan dikirimi WhatsApp otomatis setiap ada transaksi pembayaran (lunas, ditolak/gagal, atau butuh cek manual) supaya kamu bisa langsung cek mutasi rekening.
     </p>
     <button type="button" class="btn btn--primary" id="btn-open-create-notify">+ Tambah Penerima</button>
   </div>
@@ -30,7 +30,7 @@
 
   {{if eq (len .Phones) 0}}
   <div class="empty-state" role="status">
-    <p>Belum ada nomor WhatsApp admin terdaftar. Tambahkan nomor kamu atau pengurus kos supaya langsung dapat alert saat ada bukti masuk.</p>
+    <p>Belum ada nomor WhatsApp admin terdaftar. Tambahkan nomor kamu atau pengurus kos supaya langsung dapat notifikasi setiap ada transaksi pembayaran.</p>
   </div>
   {{else}}
   <section class="admin-list" aria-label="Daftar penerima notifikasi WhatsApp">

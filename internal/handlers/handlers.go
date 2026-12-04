@@ -552,14 +552,6 @@ func (s *Server) notifyPaidReceiptWithDelay(orderOrInvoiceID, method string, del
 	if err != nil || inv == nil || inv.Status != "PAID" {
 		return
 	}
-	phone, err := s.vault.GetTenantPhone(inv.PlaceSlug, inv.RoomNumber)
-	if err != nil || phone == "" {
-		return
-	}
-	claimed, err := s.db.ClaimNotification(inv.InvoiceID, db.NotifKindPaidReceipt, s.now())
-	if err != nil || !claimed {
-		return
-	}
 	placeName := inv.PlaceSlug
 	if place, err := s.db.GetPlace(inv.PlaceSlug); err == nil && place != nil && place.Name != "" {
 		placeName = place.Name
@@ -568,13 +560,61 @@ func (s *Server) notifyPaidReceiptWithDelay(orderOrInvoiceID, method string, del
 	if inv.PaidAt != nil {
 		paidAt = *inv.PaidAt
 	}
-	msg := notify.FormatPaidReceiptMessage(placeName, inv.RoomNumber, inv.BillingPeriod, inv.AmountIDR, method, paidAt, inv.InvoiceID)
 	invoiceID := inv.InvoiceID
-	s.notifier.SendAsyncDelayed(phone, msg, delay, func(sendErr error) {
-		if sendErr != nil {
-			_ = s.db.ReleaseNotification(invoiceID, db.NotifKindPaidReceipt)
+
+	if phone, err := s.vault.GetTenantPhone(inv.PlaceSlug, inv.RoomNumber); err == nil && phone != "" {
+		if claimed, err := s.db.ClaimNotification(invoiceID, db.NotifKindPaidReceipt, s.now()); err == nil && claimed {
+			msg := notify.FormatPaidReceiptMessage(placeName, inv.RoomNumber, inv.BillingPeriod, inv.AmountIDR, method, paidAt, invoiceID)
+			s.notifier.SendAsyncDelayed(phone, msg, delay, func(sendErr error) {
+				if sendErr != nil {
+					_ = s.db.ReleaseNotification(invoiceID, db.NotifKindPaidReceipt)
+				}
+			})
 		}
-	})
+	}
+
+	// Alert active admin/owner numbers immediately so bank history can be checked right away.
+	if claimed, err := s.db.ClaimNotification(invoiceID, db.NotifKindAdminPaid, s.now()); err == nil && claimed {
+		tenantName := ""
+		if room, err := s.db.GetRoom(inv.PlaceSlug, inv.RoomNumber); err == nil && room != nil {
+			tenantName = room.TenantName
+		}
+		adminMsg := notify.FormatAdminPaidMessage(placeName, inv.RoomNumber, tenantName, inv.BillingPeriod, inv.AmountIDR, method, paidAt, invoiceID)
+		if s.sendToActiveAdmins(adminMsg) == 0 {
+			_ = s.db.ReleaseNotification(invoiceID, db.NotifKindAdminPaid)
+		}
+	}
+}
+
+func (s *Server) sendToActiveAdmins(msg string) int {
+	if s.notifier == nil || !s.notifier.Enabled() || s.vault == nil {
+		return 0
+	}
+	recipients, err := s.db.ListActiveAdminNotifyPhones()
+	if err != nil || len(recipients) == 0 {
+		return 0
+	}
+	sent := 0
+	for _, rec := range recipients {
+		phone, decErr := s.vault.DecryptPhone(rec.PhoneEnc)
+		if decErr != nil || phone == "" {
+			continue
+		}
+		s.notifier.SendAsync(phone, msg, nil)
+		sent++
+	}
+	return sent
+}
+
+func (s *Server) buildVerifyURL(placeSlug string) string {
+	d := strings.TrimRight(strings.TrimSpace(s.domain), "/")
+	if d == "" {
+		return ""
+	}
+	if !strings.HasPrefix(d, "http://") && !strings.HasPrefix(d, "https://") {
+		d = "https://" + d
+	}
+	return fmt.Sprintf("%s/atur/verifikasi?place=%s", d, placeSlug)
 }
 
 func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {

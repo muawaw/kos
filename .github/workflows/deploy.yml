@@ -46,4 +46,7 @@ jobs:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           SSH_PORT: ${{ secrets.VPS_PORT }}
           SSH_KEY: ${{ runner.home }}/.ssh/id_ed25519
+          APP_DOMAIN: ${{ secrets.APP_DOMAIN }}
+          ADMIN_USER: ${{ secrets.ADMIN_USER }}
+          ADMIN_PASS: ${{ secrets.ADMIN_PASS }}
         run: bash deploy/deploy_vps.sh

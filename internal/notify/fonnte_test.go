@@ -146,7 +146,7 @@ func TestRunDueD3RemindersAndDeduplication(t *testing.T) {
 		_, _ = w.Write([]byte(`{"status":true}`))
 	}}}
 
-	n1, err := RunDueD3Reminders(context.Background(), store, v, client, "kosanku.duckdns.org", now)
+	n1, err := RunDueD3Reminders(context.Background(), store, v, client, "kos.example.com", now)
 	if err != nil {
 		t.Fatalf("RunDueD3Reminders #1: %v", err)
 	}
@@ -156,14 +156,14 @@ func TestRunDueD3RemindersAndDeduplication(t *testing.T) {
 	if sent[0].target != "6281200000101" {
 		t.Fatalf("target = %q, want 6281200000101", sent[0].target)
 	}
-	for _, want := range []string{"101", "Mei 2026", "Rp 1.500.000", "2026-05-10", "https://kosanku.duckdns.org/tempat-1/bayar/101"} {
+	for _, want := range []string{"101", "Mei 2026", "Rp 1.500.000", "2026-05-10", "https://kos.example.com/tempat-1/bayar/101"} {
 		if !strings.Contains(sent[0].message, want) {
 			t.Fatalf("reminder message missing %q:\n%s", want, sent[0].message)
 		}
 	}
 
 	// Second run on the same day must deduplicate via notification_logs.
-	n2, err := RunDueD3Reminders(context.Background(), store, v, client, "kosanku.duckdns.org", now)
+	n2, err := RunDueD3Reminders(context.Background(), store, v, client, "kos.example.com", now)
 	if err != nil {
 		t.Fatalf("RunDueD3Reminders #2: %v", err)
 	}

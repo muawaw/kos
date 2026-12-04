@@ -212,6 +212,54 @@ func FormatAdminPendingProofMessage(placeName, roomNumber, tenantName string, am
 	return b.String()
 }
 
+// FormatAdminPaidMessage alerts admins immediately when a payment transaction succeeds.
+func FormatAdminPaidMessage(placeName, roomNumber, tenantName, period string, amountIDR int, method string, paidAt time.Time, invoiceID string) string {
+	paidWIB := paidAt.In(wibZone)
+	paidStr := fmt.Sprintf("%02d %s %d, %02d:%02d WIB",
+		paidWIB.Day(), indoMonths[paidWIB.Month()-1], paidWIB.Year(), paidWIB.Hour(), paidWIB.Minute())
+	var b strings.Builder
+	fmt.Fprintf(&b, "Notifikasi Pembayaran Masuk (LUNAS)\n\n")
+	fmt.Fprintf(&b, "Lokasi: %s\n", placeName)
+	if tenantName != "" {
+		fmt.Fprintf(&b, "Kamar: %s (%s)\n", roomNumber, tenantName)
+	} else {
+		fmt.Fprintf(&b, "Kamar: %s\n", roomNumber)
+	}
+	fmt.Fprintf(&b, "Periode: %s\n", formatPeriodID(period))
+	fmt.Fprintf(&b, "Nominal: %s\n", formatIDR(amountIDR))
+	fmt.Fprintf(&b, "Metode: %s\n", method)
+	fmt.Fprintf(&b, "Waktu Bayar: %s\n", paidStr)
+	fmt.Fprintf(&b, "No. Invoice: %s\n", invoiceID)
+	b.WriteString("\nSilakan cek mutasi rekening bank untuk memastikan dana masuk.")
+	return b.String()
+}
+
+// FormatAdminRejectedMessage alerts admins when a payment proof is rejected or fails verification.
+func FormatAdminRejectedMessage(placeName, roomNumber, tenantName, period string, amountIDR int, method, reason, verifyURL string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Notifikasi Pembayaran Ditolak / Gagal\n\n")
+	fmt.Fprintf(&b, "Lokasi: %s\n", placeName)
+	if tenantName != "" {
+		fmt.Fprintf(&b, "Kamar: %s (%s)\n", roomNumber, tenantName)
+	} else {
+		fmt.Fprintf(&b, "Kamar: %s\n", roomNumber)
+	}
+	if period != "" {
+		fmt.Fprintf(&b, "Periode: %s\n", formatPeriodID(period))
+	}
+	if amountIDR > 0 {
+		fmt.Fprintf(&b, "Nominal: %s\n", formatIDR(amountIDR))
+	}
+	fmt.Fprintf(&b, "Metode: %s\n", method)
+	if strings.TrimSpace(reason) != "" {
+		fmt.Fprintf(&b, "Catatan: %s\n", strings.TrimSpace(reason))
+	}
+	if verifyURL != "" {
+		fmt.Fprintf(&b, "\nDetail verifikasi:\n%s", verifyURL)
+	}
+	return b.String()
+}
+
 // RunDueD3Reminders scans occupied rooms with UNPAID current-month invoices where daysUntilDue == 3
 // and sends deduplicated WhatsApp reminders via Fonnte.
 func RunDueD3Reminders(ctx context.Context, store *db.Store, v *vault.Store, client *FonnteClient, domain string, now time.Time) (int, error) {

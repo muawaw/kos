@@ -479,12 +479,14 @@ func TestPaymentSuccessReceiptNotifications(t *testing.T) {
 		{PlaceSlug: "tempat-1", RoomNumber: "101", Floor: 1, MonthlyPrice: 1200000, DueDay: 10},
 		{PlaceSlug: "tempat-1", RoomNumber: "102", Floor: 1, MonthlyPrice: 1300000, DueDay: 10},
 		{PlaceSlug: "tempat-1", RoomNumber: "103", Floor: 1, MonthlyPrice: 1400000, DueDay: 10},
+		{PlaceSlug: "tempat-1", RoomNumber: "104", Floor: 1, MonthlyPrice: 1500000, DueDay: 10},
 	})
 	v := vault.NewStore(dir, "notif-secret")
 	for _, tc := range []struct{ room, phone string }{
 		{"101", "081211111101"},
 		{"102", "081211111102"},
 		{"103", "081211111103"},
+		{"104", "081211111104"},
 	} {
 		_ = v.AssignTenant("tempat-1", tc.room, tc.phone, 10, now)
 		_, _ = store.AssignRoom("tempat-1", tc.room, "Tenant "+tc.room, 10, now)
@@ -620,7 +622,60 @@ func TestPaymentSuccessReceiptNotifications(t *testing.T) {
 		t.Fatal("timed out waiting for admin pending WA")
 	}
 
-	// Confirm no duplicate receipt was queued from the second webhook.
+	// (f) Payment success notifies both tenant AND active admin number (deduplicated).
+	reqManual104 := httptest.NewRequest(http.MethodPost, "/api/atur/invoice/status", bytes.NewBufferString(`{"place_slug":"tempat-1","room_number":"104","status":"PAID"}`))
+	reqManual104.AddCookie(superCookie)
+	recManual104 := httptest.NewRecorder()
+	h.ServeHTTP(recManual104, reqManual104)
+	if recManual104.Code != http.StatusOK {
+		t.Fatalf("invoice/status 104 PAID = %d (%s)", recManual104.Code, recManual104.Body.String())
+	}
+	seenPaid := map[string]string{}
+	for i := 0; i < 2; i++ {
+		select {
+		case got := <-ch:
+			seenPaid[got.target] = got.msg
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for tenant+admin paid WA (got %d)", len(seenPaid))
+		}
+	}
+	if !strings.Contains(seenPaid["6281211111104"], "LUNAS") {
+		t.Fatalf("tenant paid WA missing LUNAS: %q", seenPaid["6281211111104"])
+	}
+	if !strings.Contains(seenPaid["6281299990001"], "LUNAS") || !strings.Contains(seenPaid["6281299990001"], "mutasi rekening") {
+		t.Fatalf("admin paid WA missing LUNAS/mutasi: %q", seenPaid["6281299990001"])
+	}
+
+	// (g) Payment rejection notifies both tenant AND active admin number.
+	inv104, _ := store.GetCurrentInvoice("tempat-1", "104", now.Format("2006-01"))
+	proof104, err := store.CreatePaymentProof(inv104.InvoiceID, "tempat-1", "104", db.MethodBankTransfer, "bad.jpg", now.Add(24*time.Hour))
+	if err != nil {
+		t.Fatalf("CreatePaymentProof 104: %v", err)
+	}
+	reqReject104 := httptest.NewRequest(http.MethodPost, "/api/atur/proofs/reject", bytes.NewBufferString(`{"id":`+strconv.FormatInt(proof104.ID, 10)+`,"note":"Nominal kurang"}`))
+	reqReject104.AddCookie(superCookie)
+	recReject104 := httptest.NewRecorder()
+	h.ServeHTTP(recReject104, reqReject104)
+	if recReject104.Code != http.StatusOK {
+		t.Fatalf("proofs/reject 104 = %d (%s)", recReject104.Code, recReject104.Body.String())
+	}
+	seenReject := map[string]string{}
+	for i := 0; i < 2; i++ {
+		select {
+		case got := <-ch:
+			seenReject[got.target] = got.msg
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for tenant+admin reject WA (got %d)", len(seenReject))
+		}
+	}
+	if !strings.Contains(seenReject["6281211111104"], "Nominal kurang") {
+		t.Fatalf("tenant reject WA missing note: %q", seenReject["6281211111104"])
+	}
+	if !strings.Contains(seenReject["6281299990001"], "Ditolak") || !strings.Contains(seenReject["6281299990001"], "Nominal kurang") {
+		t.Fatalf("admin reject WA missing Ditolak/note: %q", seenReject["6281299990001"])
+	}
+
+	// Confirm no duplicate receipt was queued.
 	select {
 	case extra := <-ch:
 		t.Fatalf("unexpected duplicate WA message: %+v", extra)

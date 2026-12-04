@@ -10,7 +10,8 @@ set -euo pipefail
 #   APP_DOMAIN=kos.example.com
 #   ADMIN_PASS=StrongPassword123
 #
-# GitHub Actions CI: set repository secrets VPS_HOST and VPS_SSH_KEY (and optional VPS_PORT).
+# GitHub Actions CI: set repository secrets VPS_HOST and VPS_SSH_KEY
+# (optional: VPS_PORT, APP_DOMAIN, ADMIN_USER, ADMIN_PASS for first-time bootstrap).
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${ROOT_DIR}"
@@ -29,7 +30,7 @@ if [ -z "${VPS_HOST}" ]; then
   exit 1
 fi
 
-SSH_PORT="${SSH_PORT:-22}"
+SSH_PORT="${SSH_PORT:-${VPS_PORT:-22}}"
 SSH_KEY="${SSH_KEY:-}"
 if [ -z "${SSH_KEY}" ]; then
   if [ -f "${HOME}/.ssh/id_ed25519" ] && ssh-keygen -l -f "${HOME}/.ssh/id_ed25519" >/dev/null 2>&1; then

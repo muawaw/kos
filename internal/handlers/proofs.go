@@ -301,11 +301,6 @@ func (s *Server) notifyAdminsPendingVerification(proof *db.PaymentProof, note st
 	if err != nil || !claimed {
 		return
 	}
-	recipients, err := s.db.ListActiveAdminNotifyPhones()
-	if err != nil || len(recipients) == 0 {
-		_ = s.db.ReleaseNotification(key, db.NotifKindAdminPending)
-		return
-	}
 	methodLabel := "Transfer Bank"
 	if strings.EqualFold(proof.Method, db.MethodCash) {
 		methodLabel = "Tunai"
@@ -314,20 +309,9 @@ func (s *Server) notifyAdminsPendingVerification(proof *db.PaymentProof, note st
 	if placeName == "" {
 		placeName = proof.PlaceSlug
 	}
-	verifyURL := ""
-	if d := strings.TrimRight(strings.TrimSpace(s.domain), "/"); d != "" {
-		if !strings.HasPrefix(d, "http://") && !strings.HasPrefix(d, "https://") {
-			d = "https://" + d
-		}
-		verifyURL = fmt.Sprintf("%s/atur/verifikasi?place=%s", d, proof.PlaceSlug)
-	}
-	msg := notify.FormatAdminPendingProofMessage(placeName, proof.RoomNumber, proof.TenantName, proof.AmountIDR, methodLabel, note, verifyURL)
-	for _, rec := range recipients {
-		phone, decErr := s.vault.DecryptPhone(rec.PhoneEnc)
-		if decErr != nil || phone == "" {
-			continue
-		}
-		s.notifier.SendAsync(phone, msg, nil)
+	msg := notify.FormatAdminPendingProofMessage(placeName, proof.RoomNumber, proof.TenantName, proof.AmountIDR, methodLabel, note, s.buildVerifyURL(proof.PlaceSlug))
+	if s.sendToActiveAdmins(msg) == 0 {
+		_ = s.db.ReleaseNotification(key, db.NotifKindAdminPending)
 	}
 }
 
@@ -494,10 +478,6 @@ func (s *Server) notifyPaymentRejectedWithDelay(proof *db.PaymentProof, reason s
 	if s.notifier == nil || !s.notifier.Enabled() || s.vault == nil || proof == nil {
 		return
 	}
-	phone, err := s.vault.GetTenantPhone(proof.PlaceSlug, proof.RoomNumber)
-	if err != nil || phone == "" {
-		return
-	}
 	methodLabel := "Transfer Bank"
 	if strings.EqualFold(proof.Method, db.MethodCash) {
 		methodLabel = "Tunai"
@@ -510,9 +490,19 @@ func (s *Server) notifyPaymentRejectedWithDelay(proof *db.PaymentProof, reason s
 	if placeName == "" {
 		placeName = proof.PlaceSlug
 	}
-	payURL := notify.BuildPayURL(s.domain, proof.PlaceSlug, proof.RoomNumber)
-	msg := notify.FormatPaymentRejectedMessage(placeName, proof.RoomNumber, period, proof.AmountIDR, methodLabel, reason, payURL)
-	s.notifier.SendAsyncDelayed(phone, msg, delay, nil)
+	if phone, err := s.vault.GetTenantPhone(proof.PlaceSlug, proof.RoomNumber); err == nil && phone != "" {
+		payURL := notify.BuildPayURL(s.domain, proof.PlaceSlug, proof.RoomNumber)
+		msg := notify.FormatPaymentRejectedMessage(placeName, proof.RoomNumber, period, proof.AmountIDR, methodLabel, reason, payURL)
+		s.notifier.SendAsyncDelayed(phone, msg, delay, nil)
+	}
+
+	key := fmt.Sprintf("proof-%d", proof.ID)
+	if claimed, err := s.db.ClaimNotification(key, db.NotifKindAdminRejected, s.now()); err == nil && claimed {
+		adminMsg := notify.FormatAdminRejectedMessage(placeName, proof.RoomNumber, proof.TenantName, period, proof.AmountIDR, methodLabel, reason, s.buildVerifyURL(proof.PlaceSlug))
+		if s.sendToActiveAdmins(adminMsg) == 0 {
+			_ = s.db.ReleaseNotification(key, db.NotifKindAdminRejected)
+		}
+	}
 }
 
 func (s *Server) handleDeleteProof(w http.ResponseWriter, r *http.Request) {

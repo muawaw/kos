@@ -1012,9 +1012,11 @@ func generateInvoiceID(placeSlug, roomNumber string, now time.Time) string {
 }
 
 const (
-	NotifKindDueD3        = "due_d3"
-	NotifKindPaidReceipt  = "paid_receipt"
-	NotifKindAdminPending = "admin_pending"
+	NotifKindDueD3         = "due_d3"
+	NotifKindPaidReceipt   = "paid_receipt"
+	NotifKindAdminPending  = "admin_pending"
+	NotifKindAdminPaid     = "admin_paid"
+	NotifKindAdminRejected = "admin_rejected"
 )
 
 type AdminNotifyPhone struct {
