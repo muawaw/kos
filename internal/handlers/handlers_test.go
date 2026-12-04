@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/muawaw/kos/internal/db"
 	"github.com/muawaw/kos/internal/gateway"
+	"github.com/muawaw/kos/internal/notify"
 	"github.com/muawaw/kos/internal/vault"
 )
 
@@ -389,5 +391,418 @@ func TestFullCRUDAndHierarchicalRoles(t *testing.T) {
 	ownerUser, _ := store.GetUserByUsername("owner")
 	if rec := doPost("/api/atur/users/delete", `{"id":`+strconv.FormatInt(ownerUser.ID, 10)+`}`, adminCookie); rec.Code != http.StatusForbidden {
 		t.Fatalf("admin delete super_admin = %d, want 403", rec.Code)
+	}
+
+	// Bank account number reveal: Super Admin & Admin User succeed with valid math captcha; wrong answer -> 400; PIC -> 403.
+	solveBankChallenge := func(cookie *http.Cookie) (string, string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/atur/bank/challenge", nil)
+		req.AddCookie(cookie)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("bank/challenge = %d (%s), want 200", rec.Code, rec.Body.String())
+		}
+		var out struct {
+			Token  string `json:"token"`
+			Prompt string `json:"prompt"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("unmarshal challenge: %v", err)
+		}
+		var a, b int
+		if _, err := fmt.Sscanf(out.Prompt, "Berapa hasil dari %d + %d?", &a, &b); err != nil {
+			t.Fatalf("parse prompt %q: %v", out.Prompt, err)
+		}
+		return out.Token, strconv.Itoa(a + b)
+	}
+
+	bankIDStr := strconv.FormatInt(banks[0].ID, 10)
+	tokSuper, ansSuper := solveBankChallenge(superCookie)
+	if rec := doPost("/api/atur/bank/reveal", `{"id":`+bankIDStr+`,"token":"`+tokSuper+`","answer":"9999"}`, superCookie); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bank/reveal wrong captcha = %d, want 400", rec.Code)
+	}
+	if rec := doPost("/api/atur/bank/reveal", `{"id":`+bankIDStr+`,"token":"`+tokSuper+`","answer":"`+ansSuper+`"}`, superCookie); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "1234567890") {
+		t.Fatalf("bank/reveal super_admin = %d (%s), want 200 with account number", rec.Code, rec.Body.String())
+	}
+
+	tokAdmin, ansAdmin := solveBankChallenge(adminCookie)
+	if rec := doPost("/api/atur/bank/reveal", `{"id":`+bankIDStr+`,"token":"`+tokAdmin+`","answer":"`+ansAdmin+`"}`, adminCookie); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "1234567890") {
+		t.Fatalf("bank/reveal admin_user = %d (%s), want 200 with account number", rec.Code, rec.Body.String())
+	}
+
+	// PIC cannot access challenge or reveal even if bank.manage were granted.
+	_, _ = store.UpdateRole(db.RolePIC, "PIC Lapangan", 50, []string{db.PermDashboardView, db.PermBankManage})
+	picCookie := &http.Cookie{Name: sessionCookieName, Value: srv.signSession("pic_baru", time.Now().Add(time.Hour))}
+	reqPicChallenge := httptest.NewRequest(http.MethodGet, "/api/atur/bank/challenge", nil)
+	reqPicChallenge.AddCookie(picCookie)
+	recPicChallenge := httptest.NewRecorder()
+	h.ServeHTTP(recPicChallenge, reqPicChallenge)
+	if recPicChallenge.Code != http.StatusForbidden {
+		t.Fatalf("PIC bank/challenge = %d, want 403", recPicChallenge.Code)
+	}
+	if rec := doPost("/api/atur/bank/reveal", `{"id":`+bankIDStr+`,"token":"`+tokAdmin+`","answer":"`+ansAdmin+`"}`, picCookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("PIC bank/reveal = %d, want 403", rec.Code)
+	}
+	reqPicBankPage := httptest.NewRequest(http.MethodGet, "/atur/bank", nil)
+	reqPicBankPage.AddCookie(picCookie)
+	recPicBankPage := httptest.NewRecorder()
+	h.ServeHTTP(recPicBankPage, reqPicBankPage)
+	if recPicBankPage.Code != http.StatusOK || strings.Contains(recPicBankPage.Body.String(), "data-open-reveal-bank") {
+		t.Fatalf("PIC /atur/bank = %d, should not render reveal button", recPicBankPage.Code)
+	}
+}
+
+type webhookStubGateway struct {
+	stubGateway
+	ev *gateway.WebhookEvent
+}
+
+func (w webhookStubGateway) ParseWebhook(headers http.Header, body []byte) (*gateway.WebhookEvent, error) {
+	return w.ev, nil
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestPaymentSuccessReceiptNotifications(t *testing.T) {
+	dir := t.TempDir()
+	store, err := db.Open(filepath.Join(dir, "kosan.db"))
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	defer store.Close()
+
+	now := time.Date(2026, 5, 10, 14, 30, 0, 0, wibZone)
+	_ = store.SeedRooms([]db.Room{
+		{PlaceSlug: "tempat-1", RoomNumber: "101", Floor: 1, MonthlyPrice: 1200000, DueDay: 10},
+		{PlaceSlug: "tempat-1", RoomNumber: "102", Floor: 1, MonthlyPrice: 1300000, DueDay: 10},
+		{PlaceSlug: "tempat-1", RoomNumber: "103", Floor: 1, MonthlyPrice: 1400000, DueDay: 10},
+	})
+	v := vault.NewStore(dir, "notif-secret")
+	for _, tc := range []struct{ room, phone string }{
+		{"101", "081211111101"},
+		{"102", "081211111102"},
+		{"103", "081211111103"},
+	} {
+		_ = v.AssignTenant("tempat-1", tc.room, tc.phone, 10, now)
+		_, _ = store.AssignRoom("tempat-1", tc.room, "Tenant "+tc.room, 10, now)
+	}
+	superHash, _ := vault.HashPassword("superpass123")
+	_, _ = store.CreateUser("owner", superHash, db.RoleSuperAdmin, nil, "", db.ViewKamar)
+
+	inv101, _ := store.GetCurrentInvoice("tempat-1", "101", now.Format("2006-01"))
+	inv102, _ := store.GetCurrentInvoice("tempat-1", "102", now.Format("2006-01"))
+	proof102, err := store.CreatePaymentProof(inv102.InvoiceID, "tempat-1", "102", db.MethodBankTransfer, "proof.jpg", now.Add(24*time.Hour))
+	if err != nil {
+		t.Fatalf("CreatePaymentProof: %v", err)
+	}
+
+	type waCall struct{ target, msg string }
+	ch := make(chan waCall, 10)
+	notifier := notify.NewFonnteClient("tok-test")
+	notifier.BaseURL = "https://fonnte.test/send"
+	notifier.HTTPClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		_ = r.ParseForm()
+		ch <- waCall{target: r.FormValue("target"), msg: r.FormValue("message")}
+		rec.Header().Set("Content-Type", "application/json")
+		_, _ = rec.WriteString(`{"status":true}`)
+		return rec.Result(), nil
+	})}
+
+	gw := webhookStubGateway{ev: &gateway.WebhookEvent{
+		InvoiceID:    inv101.InvoiceID,
+		GatewayRefID: "MID-101",
+		Paid:         true,
+		PaidAt:       now,
+	}}
+	srv, err := New(Config{
+		DB:         store,
+		Vault:      v,
+		Gateway:    gw,
+		Notifier:   notifier,
+		SessionKey: "notif-secret",
+	})
+	if err != nil {
+		t.Fatalf("handlers.New: %v", err)
+	}
+	srv.now = func() time.Time { return now }
+	srv.nonQRISReceiptDelay = func() time.Duration { return 0 }
+	h := srv.Routes()
+	superCookie := &http.Cookie{Name: sessionCookieName, Value: srv.signSession("owner", time.Now().Add(time.Hour))}
+
+	waitWA := func(wantTarget, wantMethod, wantRoom string) {
+		t.Helper()
+		select {
+		case got := <-ch:
+			if got.target != wantTarget {
+				t.Fatalf("WA target = %q, want %q", got.target, wantTarget)
+			}
+			for _, sub := range []string{"LUNAS", wantRoom, wantMethod, "WIB"} {
+				if !strings.Contains(got.msg, sub) {
+					t.Fatalf("WA receipt missing %q:\n%s", sub, got.msg)
+				}
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for WA receipt for room %s", wantRoom)
+		}
+	}
+
+	// (a) Midtrans QRIS webhook + duplicate webhook (must send only once).
+	for i := 0; i < 2; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/api/webhook/gateway", bytes.NewBufferString(`{}`))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("webhook #%d = %d", i+1, rec.Code)
+		}
+	}
+	waitWA("6281211111101", "QRIS", "101")
+
+	// (b) Transfer proof approval.
+	reqApprove := httptest.NewRequest(http.MethodPost, "/api/atur/proofs/approve", bytes.NewBufferString(`{"id":`+strconv.FormatInt(proof102.ID, 10)+`}`))
+	reqApprove.AddCookie(superCookie)
+	recApprove := httptest.NewRecorder()
+	h.ServeHTTP(recApprove, reqApprove)
+	if recApprove.Code != http.StatusOK {
+		t.Fatalf("proofs/approve = %d (%s)", recApprove.Code, recApprove.Body.String())
+	}
+	waitWA("6281211111102", "Transfer Bank", "102")
+
+	// (c) Admin manual PAID toggle.
+	reqManual := httptest.NewRequest(http.MethodPost, "/api/atur/invoice/status", bytes.NewBufferString(`{"place_slug":"tempat-1","room_number":"103","status":"PAID"}`))
+	reqManual.AddCookie(superCookie)
+	recManual := httptest.NewRecorder()
+	h.ServeHTTP(recManual, reqManual)
+	if recManual.Code != http.StatusOK {
+		t.Fatalf("invoice/status PAID = %d (%s)", recManual.Code, recManual.Body.String())
+	}
+	waitWA("6281211111103", "Konfirmasi Admin", "103")
+
+	// (d) Reject payment proof sends WhatsApp rejection notice with note.
+	proof103, err := store.CreatePaymentProof(inv102.InvoiceID, "tempat-1", "102", db.MethodCash, "cash.jpg", now.Add(24*time.Hour))
+	if err != nil {
+		t.Fatalf("CreatePaymentProof cash: %v", err)
+	}
+	reqReject := httptest.NewRequest(http.MethodPost, "/api/atur/proofs/reject", bytes.NewBufferString(`{"id":`+strconv.FormatInt(proof103.ID, 10)+`,"note":"Foto buram"}`))
+	reqReject.AddCookie(superCookie)
+	recReject := httptest.NewRecorder()
+	h.ServeHTTP(recReject, reqReject)
+	if recReject.Code != http.StatusOK {
+		t.Fatalf("proofs/reject = %d (%s)", recReject.Code, recReject.Body.String())
+	}
+	select {
+	case got := <-ch:
+		if got.target != "6281211111102" || !strings.Contains(got.msg, "Ditolak") || !strings.Contains(got.msg, "Foto buram") || !strings.Contains(got.msg, "Tunai") {
+			t.Fatalf("unexpected reject WA: %+v", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for reject WA notice")
+	}
+
+	// (e) Admin WhatsApp notification recipients CRUD + pending verification alert.
+	reqAddNotif := httptest.NewRequest(http.MethodPost, "/api/atur/notifikasi", bytes.NewBufferString(`{"label":"Owner","phone":"081299990001"}`))
+	reqAddNotif.AddCookie(superCookie)
+	recAddNotif := httptest.NewRecorder()
+	h.ServeHTTP(recAddNotif, reqAddNotif)
+	if recAddNotif.Code != http.StatusCreated {
+		t.Fatalf("POST /api/atur/notifikasi = %d (%s)", recAddNotif.Code, recAddNotif.Body.String())
+	}
+	srv.notifyAdminsPendingVerification(proof103, "Perlu cek manual")
+	select {
+	case got := <-ch:
+		if got.target != "6281299990001" || !strings.Contains(got.msg, "Menunggu Verifikasi") {
+			t.Fatalf("unexpected admin pending WA: %+v", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for admin pending WA")
+	}
+
+	// Confirm no duplicate receipt was queued from the second webhook.
+	select {
+	case extra := <-ch:
+		t.Fatalf("unexpected duplicate WA message: %+v", extra)
+	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+type sandboxQRStubGateway struct {
+	stubGateway
+	qrImageURL string
+	refID      string
+}
+
+func (g sandboxQRStubGateway) CreateQRIS(_ context.Context, invoiceID string, _ int) (*gateway.QRISResult, error) {
+	return &gateway.QRISResult{
+		QRISString:   "000201010212" + invoiceID,
+		QRImageURL:   g.qrImageURL,
+		GatewayRefID: g.refID,
+		ExpiresAt:    time.Now().Add(20 * time.Minute),
+	}, nil
+}
+
+func TestGenerateQRISSandboxURL(t *testing.T) {
+	callQRIS := func(t *testing.T, isProd bool, gw gateway.PaymentGateway) (map[string]any, map[string]any) {
+		t.Helper()
+		dir := t.TempDir()
+		store, err := db.Open(filepath.Join(dir, "kosan.db"))
+		if err != nil {
+			t.Fatalf("db.Open: %v", err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+		_ = store.SeedRooms([]db.Room{{PlaceSlug: "tempat-1", RoomNumber: "101", Floor: 1, MonthlyPrice: 1500000, DueDay: 5}})
+		v := vault.NewStore(dir, "sandbox-secret")
+		_ = v.AssignTenant("tempat-1", "101", "081234567890", 5, time.Now())
+		_, _ = store.AssignRoom("tempat-1", "101", "Budi", 5, time.Now())
+
+		srv, err := New(Config{
+			DB:                  store,
+			Vault:               v,
+			Gateway:             gw,
+			SessionKey:          "sandbox-secret",
+			PaymentIsProduction: isProd,
+		})
+		if err != nil {
+			t.Fatalf("handlers.New: %v", err)
+		}
+		h := srv.Routes()
+
+		doReq := func() map[string]any {
+			req := httptest.NewRequest(http.MethodPost, "/api/tempat-1/bayar/101/qris", bytes.NewBufferString(`{"phone":"081234567890"}`))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("POST /qris = %d (%s), want 200", rec.Code, rec.Body.String())
+			}
+			var out map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			return out
+		}
+		return doReq(), doReq()
+	}
+
+	gw := sandboxQRStubGateway{
+		qrImageURL: "https://api.sandbox.midtrans.com/v4/qris/exact-midtrans-id/qr-code",
+		refID:      "tx-ref-999",
+	}
+
+	// Sandbox mode: 1st call returns exact res.QRImageURL; 2nd call reuses invoice and falls back to gateway_ref_id URL.
+	first, reused := callQRIS(t, false, gw)
+	if first["sandbox_qr_url"] != gw.qrImageURL {
+		t.Fatalf("first sandbox_qr_url = %v, want %s", first["sandbox_qr_url"], gw.qrImageURL)
+	}
+	if first["sandbox_simulator_url"] != "https://simulator.sandbox.midtrans.com/v2/qris/index" {
+		t.Fatalf("first sandbox_simulator_url = %v", first["sandbox_simulator_url"])
+	}
+	wantFallback := "https://api.sandbox.midtrans.com/v4/qris/tx-ref-999/qr-code"
+	if reused["sandbox_qr_url"] != wantFallback {
+		t.Fatalf("reused sandbox_qr_url = %v, want %s", reused["sandbox_qr_url"], wantFallback)
+	}
+
+	// Production mode: both sandbox fields must be completely omitted.
+	prodFirst, prodReused := callQRIS(t, true, gw)
+	for name, body := range map[string]map[string]any{"first": prodFirst, "reused": prodReused} {
+		if _, ok := body["sandbox_qr_url"]; ok {
+			t.Fatalf("prod %s unexpectedly included sandbox_qr_url: %v", name, body["sandbox_qr_url"])
+		}
+		if _, ok := body["sandbox_simulator_url"]; ok {
+			t.Fatalf("prod %s unexpectedly included sandbox_simulator_url: %v", name, body["sandbox_simulator_url"])
+		}
+	}
+
+	// Order ID sanitizer strips spaces/symbols (e.g. room "Kamar Saya") and enforces Midtrans 50-char max.
+	gotOrderID := sanitizeGatewayOrderID("INV-202612-TEMPAT1-Kamar Saya-ABCD", 12345)
+	if gotOrderID != "INV-202612-TEMPAT1-Kamar-Saya-ABCD-12345" || len(gotOrderID) > 50 {
+		t.Fatalf("sanitizeGatewayOrderID = %q (len %d)", gotOrderID, len(gotOrderID))
+	}
+}
+
+func TestRecoveryMiddlewareReturnsClean500(t *testing.T) {
+	panicking := withLoggingAndRecovery(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		panic("boom")
+	}))
+	req := httptest.NewRequest(http.MethodPost, "/api/atur/test-panic", nil)
+	rec := httptest.NewRecorder()
+	panicking.ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("panic status = %d, want 500", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"error"`) || strings.Contains(rec.Body.String(), "boom") {
+		t.Fatalf("unexpected panic body: %s", rec.Body.String())
+	}
+}
+
+func TestBayarPageLockAndRevealDelay(t *testing.T) {
+	dir := t.TempDir()
+	store, err := db.Open(filepath.Join(dir, "kosan.db"))
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	defer store.Close()
+
+	baseNow := time.Now().In(wibZone)
+	_ = store.SeedRooms([]db.Room{{PlaceSlug: "tempat-1", RoomNumber: "101", Floor: 1, MonthlyPrice: 1500000, DueDay: 5}})
+	v := vault.NewStore(dir, "lock-secret")
+	_ = v.AssignTenant("tempat-1", "101", "081234567890", 5, baseNow)
+	inv, _ := store.AssignRoom("tempat-1", "101", "Budi", 5, baseNow)
+
+	srv, err := New(Config{
+		DB:         store,
+		Vault:      v,
+		Gateway:    stubGateway{},
+		SessionKey: "lock-secret",
+	})
+	if err != nil {
+		t.Fatalf("handlers.New: %v", err)
+	}
+	currentNow := baseNow
+	srv.now = func() time.Time { return currentNow }
+	srv.nonQRISReceiptDelay = func() time.Duration { return 5 * time.Minute }
+	h := srv.Routes()
+
+	// 1. Create pending cash proof -> /bayar/101 must be LOCKED ("Menunggu Verifikasi", no #pay-form), and QRIS blocked (409).
+	proof, err := store.CreatePaymentProof(inv.InvoiceID, "tempat-1", "101", db.MethodCash, "cash.jpg", baseNow.Add(24*time.Hour))
+	if err != nil {
+		t.Fatalf("CreatePaymentProof: %v", err)
+	}
+	rec1 := httptest.NewRecorder()
+	h.ServeHTTP(rec1, httptest.NewRequest(http.MethodGet, "/tempat-1/bayar/101", nil))
+	if rec1.Code != http.StatusOK || !strings.Contains(rec1.Body.String(), "Menunggu Verifikasi") || strings.Contains(rec1.Body.String(), `id="pay-form"`) {
+		t.Fatalf("pending /bayar/101 should be locked: status=%d", rec1.Code)
+	}
+	recQris := httptest.NewRecorder()
+	h.ServeHTTP(recQris, httptest.NewRequest(http.MethodPost, "/api/tempat-1/bayar/101/qris", bytes.NewBufferString(`{"phone":"081234567890"}`)))
+	if recQris.Code != http.StatusConflict {
+		t.Fatalf("POST /qris while pending = %d, want 409", recQris.Code)
+	}
+
+	// 2. Admin approves proof immediately -> within 5-10 min reveal window, /bayar/101 STILL shows "Menunggu Verifikasi".
+	_, _ = store.MarkInvoicePaid(inv.InvoiceID, "MANUAL-CASH", currentNow)
+	_ = store.ReviewPaymentProof(proof.ID, db.ProofApproved, "owner", "ok")
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, httptest.NewRequest(http.MethodGet, "/tempat-1/bayar/101", nil))
+	if !strings.Contains(rec2.Body.String(), "Menunggu Verifikasi") {
+		t.Fatalf("within reveal delay, /bayar/101 should still show Menunggu Verifikasi")
+	}
+
+	// 3. After 11 minutes, /bayar/101 shows LUNAS (cannot pay again).
+	currentNow = baseNow.Add(11 * time.Minute)
+	rec3 := httptest.NewRecorder()
+	h.ServeHTTP(rec3, httptest.NewRequest(http.MethodGet, "/tempat-1/bayar/101", nil))
+	if !strings.Contains(rec3.Body.String(), "sudah LUNAS") || strings.Contains(rec3.Body.String(), `id="pay-form"`) {
+		t.Fatalf("after reveal delay on PAID, /bayar/101 should show LUNAS")
+	}
+
+	// 4. On a REJECTED proof after reveal delay, /bayar/101 unlocks #pay-form with rejection notice.
+	_ = store.SetRoomInvoiceStatus("tempat-1", "101", currentNow.Format("2006-01"), "UNPAID")
+	_ = store.ReviewPaymentProof(proof.ID, db.ProofRejected, "owner", "Foto buram")
+	rec4 := httptest.NewRecorder()
+	h.ServeHTTP(rec4, httptest.NewRequest(http.MethodGet, "/tempat-1/bayar/101", nil))
+	if !strings.Contains(rec4.Body.String(), `id="pay-form"`) || !strings.Contains(rec4.Body.String(), "Foto buram") {
+		t.Fatalf("after reveal delay on REJECTED, /bayar/101 should unlock form with rejection note")
 	}
 }

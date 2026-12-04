@@ -2,36 +2,28 @@
 <header class="site-header site-header--sticky">
   <div class="container">
     <div class="header-inner">
-      <div class="header-brand">
-        <h1>Status {{if .ActivePlace}}{{.ActivePlace.Name}}{{else}}Kosan{{end}}</h1>
-        <p class="helper header-meta">
-          <span>{{.PeriodLabel}}</span>
-          {{if .User}}
-          <span aria-hidden="true">·</span>
-          <strong>{{.User.Username}}</strong>
-          <span class="badge badge--super">{{if .User.RoleName}}{{.User.RoleName}}{{else}}{{.User.Role}}{{end}}</span>
-          {{end}}
-        </p>
+      <div class="header-left">
+        {{if .CanManageDashboard}}
+        <a class="btn btn--secondary btn--sm" href="/atur" aria-label="Kembali ke Dashboard">&#8592; Kembali</a>
+        {{end}}
+        <div class="header-brand">
+          <h1>Status {{if .ActivePlace}}{{.ActivePlace.Name}}{{else}}Kosan{{end}}</h1>
+          <p class="helper header-meta">
+            <span>{{.PeriodLabel}}</span>
+            {{if .User}}
+            <span aria-hidden="true">·</span>
+            <strong>{{.User.Username}}</strong>
+            <span class="badge badge--super">{{if .User.RoleName}}{{.User.RoleName}}{{else}}{{.User.Role}}{{end}}</span>
+            {{end}}
+          </p>
+        </div>
       </div>
       <div class="header-actions">
-        {{if .CanManageDashboard}}
-        <a class="btn btn--secondary btn--sm" href="/atur{{if .ActivePlace}}?place={{.ActivePlace.Slug}}{{end}}">
-          Dashboard
-        </a>
-        {{end}}
         <form method="POST" action="/atur/logout" class="inline-form">
           <button type="submit" class="btn btn--danger btn--sm">Keluar</button>
         </form>
       </div>
     </div>
-
-    {{if gt (len .Places) 1}}
-    <nav class="place-tabs" aria-label="Pilih lokasi kosan">
-      {{range .Places}}
-      <a class="place-tab {{if and $.ActivePlace (eq .Slug $.ActivePlace.Slug)}}place-tab--active{{end}}" href="/?place={{.Slug}}">{{.Name}}</a>
-      {{end}}
-    </nav>
-    {{end}}
 
     <div class="summary-bar" aria-label="Ringkasan kamar">
       <span class="summary-pill num">Total {{.Summary.TotalRooms}}</span>

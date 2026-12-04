@@ -1,6 +1,6 @@
 # Session State
 
-- **Last updated**: 2026-12-04 13:10 WIB
+- **Last updated**: 2026-12-04 16:24 WIB
 - **Strictness profile**: moderate | **Auto-update**: true
 - **Context load**: unknown
 - **Current focus**: Login-first `/` entry, index-dashboard data sync, full CRUD (including place slug rename/delete), and hierarchical RBAC roles — all implemented and passing `go test ./...` locally, ready for commit and VPS deploy.
@@ -8,7 +8,8 @@
 ## Active Files in Scope
 
 - `internal/db/roles.go`, `internal/db/users.go`, `internal/db/sqlite.go`, `internal/db/banks.go`, `internal/db/proofs.go`
-- `internal/vault/vault.go`
+- `internal/vault/vault.go`, `internal/vault/crypto.go`
+- `internal/notify/fonnte.go`, `internal/notify/fonnte_test.go`, `cmd/server/main.go`, `.env.example`
 - `internal/handlers/routes.go`, `internal/handlers/handlers.go`, `internal/handlers/manage.go`, `internal/handlers/proofs.go`, `internal/handlers/roles.go`
 - `web/templates/admin_login.html`, `web/templates/index.html`, `web/templates/admin_places.html`, `web/templates/admin_dashboard.html`, `web/templates/admin_bank.html`, `web/templates/admin_verifikasi.html`, `web/templates/admin_users.html`, `web/templates/layout.html`
 - `web/static/app.js`, `web/static/app.css`
@@ -20,7 +21,12 @@
 - **Task 2 (Index-Dashboard Sync)**: `handleIndex` and `handleAdminPage` share `ListRoomStatuses` (now including `PendingProofCount` and `PaidAt`), `Summary`, scoped `Places` (`CanAccessPlace`), `?place=` link preservation across index/dashboard/verifikasi, and `NoPlace` fallback preventing stale `users.place_slug` redirect loops; removed hardcoded `"tempat-1"` fallbacks.
 - **Task 3 (Full CRUD)**: Added atomic Place slug rename (`UpdatePlace` + `vault.RenamePlace`) and Delete Place (`DeletePlace` + `vault.DeletePlace`), Edit Room (`UpdateRoom` + `vault.RenameRoom`), Edit Tenant without vacating (`UpdateTenant`), Edit Bank (`UpdateBankAccount`, auto-activating next bank on delete), Manual Invoice PAID/UNPAID toggle (`SetRoomInvoiceStatus`), Delete Payment Proof (`DeletePaymentProof`), reject notes, and self-service password change for all authenticated users (`/api/atur/password`).
 - **Task 4 (Hierarchical RBAC Roles)**: Added `roles` table seeding 4 hierarchical system roles (`Super Admin` 100 locked > `Admin User` 75 > `PIC` 50 > `Normal User` 25) plus custom roles (tier 1-99). Super Admin can dynamically edit all roles except `super_admin` and CRUD custom roles; `CanManageTier` blocks lower/equal tiers from editing higher/equal tiers on both users and roles.
-- **Verification**: `go test -count=1 -v ./...` passes (17/17 tests across 6 packages), `go build ./...` passes, `node --check web/static/app.js` passes, 0 em dashes in templates/static.
+- **Bank Account Reveal**: Added role-gated (`super_admin` and `admin_user` only) decrypted bank account reveal behind a 2-minute HMAC-signed math captcha (`/api/atur/bank/challenge`, `/api/atur/bank/reveal`) with auto-hide after 30s or dialog close.
+- **CI Auto-Deploy**: Sanitized `deploy/deploy_vps.sh` for CI, removed it from `.gitignore`, and added `.github/workflows/deploy.yml` (`go test` + SSH deploy on push to `main`).
+- **Fonnte WhatsApp Notifications**: Added AES-256-GCM `PhoneEnc` to `vault.TenantAssignment` (decrypted in memory only; legacy tenants without `PhoneEnc` skipped gracefully), zero-dep `internal/notify/fonnte.go` client (`FONNTE_TOKEN`, 10s timeout, async sends), `notification_logs` deduplication table (`due_d3`, `paid_receipt`), daily 09:00 WIB D-3 reminder scheduler in `cmd/server/main.go`, and payment-success/rejection WhatsApp triggers across Midtrans webhook, proof approve/reject, OCR auto-approve, and admin manual PAID toggle.
+- **Hardening, Error Handling & Low-Volume Logging**: Added panic recovery + stdout-only `withLoggingAndRecovery` middleware (logs only 5xx, 401/403/429, and state-changing API/auth calls to `journalctl`; skips static/polling GETs; zero disk log files), capped VPS `journald` to 50MB / 7 days in `deploy/setup_vps.sh`, added console-only API/global error logging + friendly HTTP error mapping in `app.js`, fixed Midtrans `order_id` space sanitization, auto-repaired legacy `payment_proofs` FK (`invoices_old`), added sandbox QR URL helper, Rupiah live thousand-separator inputs, and proof image lightbox modal with Close button.
+- **OCR Strict Validation, Delayed Non-QRIS Receipts & Admin Pending Alerts**: Hardened `internal/ocr/ocr.go` to validate Bank Name, Bank Account, Recipient Name (against active DB bank account), Indonesian bank/e-wallet receipt structure (anti-Notes-spoofing), exact amount, success status, and 24h timestamp window; auto-rejects transfers to wrong accounts (sends WA rejection), routes cut bank/long-name/amount/age cases to manual review (alerts admins), and auto-approves only full strict matches with 10–30 min delayed WA receipts so QRIS stays realtime; added `/atur/notifikasi` (`admin_notify_phones`) for admin WhatsApp alerts.
+- **Verification**: `go test -count=1 ./...` passes across all 7 packages (`db`, `gateway`, `handlers`, `notify`, `ocr`, `storage`, `vault`) and `go build ./...` passes.
 
 ## Architecture Notes & Guardrails
 

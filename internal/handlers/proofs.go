@@ -3,14 +3,17 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/muawaw/kos/internal/db"
+	"github.com/muawaw/kos/internal/notify"
 	"github.com/muawaw/kos/internal/ocr"
 	"github.com/muawaw/kos/internal/storage"
 )
@@ -73,6 +76,22 @@ func (s *Server) handleBayarPage(w http.ResponseWriter, r *http.Request) {
 	notFound := selectedRoom != "" && preselected == nil
 	isVacant := preselected != nil && !preselected.IsOccupied
 	isAlreadyPaid := preselected != nil && preselected.IsOccupied && preselected.InvoiceStatus == "PAID"
+	isPendingVerification := false
+	rejectedNote := ""
+
+	if preselected != nil && preselected.IsOccupied {
+		if latestProof, pErr := s.db.GetLatestRoomProof(place.Slug, preselected.RoomNumber, period); pErr == nil && latestProof != nil {
+			isPending := latestProof.Status == db.ProofPendingManual || latestProof.Status == db.ProofPendingOCR
+			inDelay := (latestProof.Method == db.MethodBankTransfer || latestProof.Method == db.MethodCash) &&
+				now.Sub(latestProof.CreatedAt) < s.proofRevealWindow(latestProof.ID)
+			if isPending || inDelay {
+				isPendingVerification = true
+				isAlreadyPaid = false
+			} else if latestProof.Status == db.ProofRejected && !isAlreadyPaid {
+				rejectedNote = latestProof.OCRNote
+			}
+		}
+	}
 
 	defaultRoom := selectedRoom
 	defaultAmount := 0
@@ -106,9 +125,11 @@ func (s *Server) handleBayarPage(w http.ResponseWriter, r *http.Request) {
 		"PeriodLabel":   FormatPeriodLabel(now),
 		"AmountIDR":     defaultAmount,
 		"OccupiedRooms": occupiedRooms,
-		"NotFound":      notFound,
-		"IsVacant":      isVacant,
-		"IsAlreadyPaid": isAlreadyPaid,
+		"NotFound":              notFound,
+		"IsVacant":              isVacant,
+		"IsAlreadyPaid":         isAlreadyPaid,
+		"IsPendingVerification": isPendingVerification,
+		"RejectedNote":          rejectedNote,
 	})
 }
 
@@ -169,6 +190,17 @@ func (s *Server) handleUploadProof(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "PAID"})
 		return
 	}
+	if latestProof, _ := s.db.GetLatestRoomProof(placeSlug, room.RoomNumber, now.Format("2006-01")); latestProof != nil {
+		isPending := latestProof.Status == db.ProofPendingManual || latestProof.Status == db.ProofPendingOCR
+		inDelay := (latestProof.Method == db.MethodBankTransfer || latestProof.Method == db.MethodCash) &&
+			now.Sub(latestProof.CreatedAt) < s.proofRevealWindow(latestProof.ID)
+		if isPending || inDelay {
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"error": "Bukti pembayaran sebelumnya masih menunggu verifikasi. Muat ulang halaman ini nanti untuk cek status.",
+			})
+			return
+		}
+	}
 
 	file, _, err := r.FormFile("proof_image")
 	if err != nil {
@@ -185,45 +217,118 @@ func (s *Server) handleUploadProof(w http.ResponseWriter, r *http.Request) {
 
 	proof, err := s.db.CreatePaymentProof(inv.InvoiceID, placeSlug, room.RoomNumber, method, relPath, expiresAt)
 	if err != nil {
+		log.Printf("create payment proof error place=%s room=%s: %v", placeSlug, room.RoomNumber, err)
 		_ = s.media.Delete(relPath)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Gagal menyimpan bukti pembayaran."})
 		return
 	}
 
 	if method == db.MethodBankTransfer {
-		go s.runAsyncOCR(proof.ID, inv.InvoiceID, inv.AmountIDR, relPath)
+		go s.runAsyncOCR(proof.ID, inv.InvoiceID, inv.AmountIDR, relPath, now)
 		writeJSON(w, http.StatusAccepted, map[string]any{
 			"status":   proof.Status,
 			"proof_id": proof.ID,
-			"message":  "Bukti transfer diterima! Sistem sedang mengecek bukti transfer di latar belakang, verifikasi biasanya butuh 5 sampai 10 menit.",
+			"message":  "Bukti transfer diterima! Sistem sedang mengecek bukti transfer di latar belakang, verifikasi biasanya butuh 10 sampai 30 menit (pakai QRIS untuk konfirmasi instan).",
 		})
 		return
 	}
 
+	s.notifyAdminsPendingVerification(proof, "Pembayaran tunai perlu cek manual.")
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"status":   proof.Status,
 		"proof_id": proof.ID,
-		"message":  "Foto penyerahan tunai diterima! Verifikasi pembayaran tunai butuh waktu karena pemilik kos harus cek dan konfirmasi manual dulu ya.",
+		"message":  "Foto penyerahan tunai diterima! Verifikasi pembayaran tunai butuh waktu 10 sampai 30 menit karena pemilik kos harus cek dan konfirmasi manual dulu ya.",
 	})
 }
 
-func (s *Server) runAsyncOCR(proofID int64, invoiceID string, amountIDR int, relPath string) {
+func (s *Server) runAsyncOCR(proofID int64, invoiceID string, amountIDR int, relPath string, uploadTime time.Time) {
 	abs, err := s.media.AbsPath(relPath)
 	if err != nil {
 		_ = s.db.UpdateProofOCRResult(proofID, db.ProofPendingManual, "Gagal membaca path gambar.")
+		if p, pErr := s.db.GetPaymentProof(proofID); pErr == nil && p != nil {
+			s.notifyAdminsPendingVerification(p, "Gagal membaca path gambar.")
+		}
 		return
 	}
-	res := ocr.VerifyTransferScreenshot(context.Background(), abs, amountIDR)
-	if res.Matched {
+
+	exp := ocr.ExpectedTransfer{
+		AmountIDR:     amountIDR,
+		BankName:      s.bank.BankName,
+		AccountNumber: s.bank.AccountNumber,
+		AccountHolder: s.bank.AccountHolder,
+		UploadTime:    uploadTime,
+	}
+	if activeBank, bErr := s.db.GetActiveBankAccount(); bErr == nil && activeBank != nil {
+		if plainAcct, dErr := s.vault.DecryptBankAccount(activeBank.AccountNumberEnc); dErr == nil && plainAcct != "" {
+			exp.BankName = activeBank.BankName
+			exp.AccountNumber = plainAcct
+			exp.AccountHolder = activeBank.AccountHolder
+		}
+	}
+
+	res := ocr.VerifyTransferScreenshot(context.Background(), abs, exp)
+	switch res.Decision {
+	case ocr.DecisionApprove:
 		if _, err := s.db.MarkInvoicePaid(invoiceID, "OCR-BANK", s.now()); err != nil {
 			log.Printf("ocr auto-paid db error proof=%d: %v", proofID, err)
 			_ = s.db.UpdateProofOCRResult(proofID, db.ProofPendingManual, res.Summary+" (gagal update otomatis)")
+			if p, pErr := s.db.GetPaymentProof(proofID); pErr == nil && p != nil {
+				s.notifyAdminsPendingVerification(p, res.Summary)
+			}
 			return
 		}
 		_ = s.db.ReviewPaymentProof(proofID, db.ProofApproved, "system_ocr", res.Summary)
+		s.notifyPaidReceiptWithDelay(invoiceID, "Transfer Bank", s.nonQRISDelay())
+	case ocr.DecisionReject:
+		_ = s.db.ReviewPaymentProof(proofID, db.ProofRejected, "system_ocr", res.Summary)
+		if p, pErr := s.db.GetPaymentProof(proofID); pErr == nil && p != nil {
+			s.notifyPaymentRejectedWithDelay(p, res.Summary, s.nonQRISDelay())
+		}
+	default:
+		_ = s.db.UpdateProofOCRResult(proofID, db.ProofPendingManual, res.Summary)
+		if p, pErr := s.db.GetPaymentProof(proofID); pErr == nil && p != nil {
+			s.notifyAdminsPendingVerification(p, res.Summary)
+		}
+	}
+}
+
+func (s *Server) notifyAdminsPendingVerification(proof *db.PaymentProof, note string) {
+	if s.notifier == nil || !s.notifier.Enabled() || s.vault == nil || proof == nil {
 		return
 	}
-	_ = s.db.UpdateProofOCRResult(proofID, db.ProofPendingManual, res.Summary)
+	key := fmt.Sprintf("proof-%d", proof.ID)
+	claimed, err := s.db.ClaimNotification(key, db.NotifKindAdminPending, s.now())
+	if err != nil || !claimed {
+		return
+	}
+	recipients, err := s.db.ListActiveAdminNotifyPhones()
+	if err != nil || len(recipients) == 0 {
+		_ = s.db.ReleaseNotification(key, db.NotifKindAdminPending)
+		return
+	}
+	methodLabel := "Transfer Bank"
+	if strings.EqualFold(proof.Method, db.MethodCash) {
+		methodLabel = "Tunai"
+	}
+	placeName := proof.PlaceName
+	if placeName == "" {
+		placeName = proof.PlaceSlug
+	}
+	verifyURL := ""
+	if d := strings.TrimRight(strings.TrimSpace(s.domain), "/"); d != "" {
+		if !strings.HasPrefix(d, "http://") && !strings.HasPrefix(d, "https://") {
+			d = "https://" + d
+		}
+		verifyURL = fmt.Sprintf("%s/atur/verifikasi?place=%s", d, proof.PlaceSlug)
+	}
+	msg := notify.FormatAdminPendingProofMessage(placeName, proof.RoomNumber, proof.TenantName, proof.AmountIDR, methodLabel, note, verifyURL)
+	for _, rec := range recipients {
+		phone, decErr := s.vault.DecryptPhone(rec.PhoneEnc)
+		if decErr != nil || phone == "" {
+			continue
+		}
+		s.notifier.SendAsync(phone, msg, nil)
+	}
 }
 
 func (s *Server) handleAdminVerifikasiPage(w http.ResponseWriter, r *http.Request) {
@@ -334,6 +439,11 @@ func (s *Server) handleApproveProof(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Gagal menyimpan status verifikasi."})
 		return
 	}
+	methodLabel := "Transfer Bank"
+	if strings.EqualFold(proof.Method, db.MethodCash) {
+		methodLabel = "Tunai"
+	}
+	s.notifyPaidReceiptWithDelay(proof.InvoiceID, methodLabel, s.nonQRISDelay())
 	writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
 }
 
@@ -372,7 +482,37 @@ func (s *Server) handleRejectProof(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Gagal menolak bukti pembayaran."})
 		return
 	}
+	s.notifyPaymentRejected(proof, note)
 	writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
+}
+
+func (s *Server) notifyPaymentRejected(proof *db.PaymentProof, reason string) {
+	s.notifyPaymentRejectedWithDelay(proof, reason, 0)
+}
+
+func (s *Server) notifyPaymentRejectedWithDelay(proof *db.PaymentProof, reason string, delay time.Duration) {
+	if s.notifier == nil || !s.notifier.Enabled() || s.vault == nil || proof == nil {
+		return
+	}
+	phone, err := s.vault.GetTenantPhone(proof.PlaceSlug, proof.RoomNumber)
+	if err != nil || phone == "" {
+		return
+	}
+	methodLabel := "Transfer Bank"
+	if strings.EqualFold(proof.Method, db.MethodCash) {
+		methodLabel = "Tunai"
+	}
+	period := ""
+	if inv, err := s.db.GetInvoiceByOrderOrID(proof.InvoiceID); err == nil && inv != nil {
+		period = inv.BillingPeriod
+	}
+	placeName := proof.PlaceName
+	if placeName == "" {
+		placeName = proof.PlaceSlug
+	}
+	payURL := notify.BuildPayURL(s.domain, proof.PlaceSlug, proof.RoomNumber)
+	msg := notify.FormatPaymentRejectedMessage(placeName, proof.RoomNumber, period, proof.AmountIDR, methodLabel, reason, payURL)
+	s.notifier.SendAsyncDelayed(phone, msg, delay, nil)
 }
 
 func (s *Server) handleDeleteProof(w http.ResponseWriter, r *http.Request) {

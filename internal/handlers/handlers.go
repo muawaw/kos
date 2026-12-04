@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/muawaw/kos/internal/db"
 	"github.com/muawaw/kos/internal/gateway"
+	"github.com/muawaw/kos/internal/notify"
 	"github.com/muawaw/kos/internal/storage"
 	"github.com/muawaw/kos/internal/vault"
 	"github.com/muawaw/kos/web"
@@ -51,14 +53,17 @@ type Server struct {
 	vault        *vault.Store
 	gateway      gateway.PaymentGateway
 	media        *storage.MediaStore
+	notifier     *notify.FonnteClient
 	bank         BankInfo
 	sessionKey   []byte
-	domain       string
-	secureCookie bool
-	templates    map[string]*template.Template
-	limiter      *ipRateLimiter
-	roomLocks    *keyedLock
-	now          func() time.Time
+	domain              string
+	secureCookie        bool
+	paymentIsProduction bool
+	templates           map[string]*template.Template
+	limiter             *ipRateLimiter
+	roomLocks           *keyedLock
+	now                 func() time.Time
+	nonQRISReceiptDelay func() time.Duration
 }
 
 type Config struct {
@@ -66,18 +71,21 @@ type Config struct {
 	Vault        *vault.Store
 	Gateway      gateway.PaymentGateway
 	Media        *storage.MediaStore
+	Notifier     *notify.FonnteClient
 	Bank         BankInfo
-	SessionKey   string
-	Domain       string
-	SecureCookie bool
+	SessionKey          string
+	Domain              string
+	SecureCookie        bool
+	PaymentIsProduction bool
 }
 
 func New(cfg Config) (*Server, error) {
 	funcMap := template.FuncMap{
 		"formatIDR":       FormatIDR,
-		"formatPaidShort": FormatPaidShort,
-		"formatTimeWIB":   FormatTimeWIB,
-		"permLabel":       PermLabel,
+		"formatPaidShort":  FormatPaidShort,
+		"formatTimeWIB":    FormatTimeWIB,
+		"formatTimePtrWIB": FormatTimePtrWIB,
+		"permLabel":        PermLabel,
 		"viewLabel":       ViewLabel,
 		"joinPerms":       func(p []string) string { return strings.Join(p, ",") },
 	}
@@ -90,6 +98,7 @@ func New(cfg Config) (*Server, error) {
 		"admin_users.html",
 		"admin_verifikasi.html",
 		"admin_bank.html",
+		"admin_notifikasi.html",
 		"print_qr.html",
 	}
 	tmpls := make(map[string]*template.Template, len(pages))
@@ -108,15 +117,46 @@ func New(cfg Config) (*Server, error) {
 		vault:        cfg.Vault,
 		gateway:      cfg.Gateway,
 		media:        cfg.Media,
+		notifier:     cfg.Notifier,
 		bank:         cfg.Bank,
 		sessionKey:   []byte(cfg.SessionKey),
-		domain:       strings.TrimRight(cfg.Domain, "/"),
-		secureCookie: cfg.SecureCookie,
-		templates:    tmpls,
-		limiter:      newIPRateLimiter(qrisRateLimit, qrisRateWindow),
-		roomLocks:    newKeyedLock(),
-		now:          func() time.Time { return time.Now().In(wibZone) },
+		domain:              strings.TrimRight(cfg.Domain, "/"),
+		secureCookie:        cfg.SecureCookie,
+		paymentIsProduction: cfg.PaymentIsProduction,
+		templates:           tmpls,
+		limiter:             newIPRateLimiter(qrisRateLimit, qrisRateWindow),
+		roomLocks:           newKeyedLock(),
+		now:                 func() time.Time { return time.Now().In(wibZone) },
+		nonQRISReceiptDelay: randomNonQRISDelay,
 	}, nil
+}
+
+// randomNonQRISDelay returns a 5 to 10 minute delay for non-QRIS WhatsApp notices so QRIS stays realtime.
+func randomNonQRISDelay() time.Duration {
+	var b [1]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return 7 * time.Minute
+	}
+	mins := 5 + int(b[0])%6 // 5..10 minutes
+	return time.Duration(mins) * time.Minute
+}
+
+func (s *Server) nonQRISDelay() time.Duration {
+	if s.nonQRISReceiptDelay == nil {
+		return 0
+	}
+	return s.nonQRISReceiptDelay()
+}
+
+// proofRevealWindow returns a deterministic 5..10 min window per proof so /bayar refresh does not flicker.
+func (s *Server) proofRevealWindow(proofID int64) time.Duration {
+	if s.nonQRISReceiptDelay == nil {
+		return 0
+	}
+	if s.nonQRISReceiptDelay() == 0 {
+		return 0
+	}
+	return time.Duration(5+(proofID%6)) * time.Minute
 }
 
 func (s *Server) handleEmbeddedFile(path, contentType string) http.HandlerFunc {
@@ -327,6 +367,17 @@ func (s *Server) handleGenerateQRIS(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "PAID"})
 		return
 	}
+	if latestProof, _ := s.db.GetLatestRoomProof(placeSlug, roomNum, now.Format("2006-01")); latestProof != nil {
+		isPending := latestProof.Status == db.ProofPendingManual || latestProof.Status == db.ProofPendingOCR
+		inDelay := (latestProof.Method == db.MethodBankTransfer || latestProof.Method == db.MethodCash) &&
+			now.Sub(latestProof.CreatedAt) < s.proofRevealWindow(latestProof.ID)
+		if isPending || inDelay {
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"error": "Bukti pembayaran sebelumnya masih dalam verifikasi. Muat ulang halaman ini nanti untuk cek status.",
+			})
+			return
+		}
+	}
 
 	feeIDR, totalIDR := CalculateQRISFee(inv.AmountIDR)
 
@@ -338,6 +389,7 @@ func (s *Server) handleGenerateQRIS(w http.ResponseWriter, r *http.Request) {
 
 	// Reuse unexpired QRIS (with 30s safety buffer); otherwise mint a fresh gateway_order_id.
 	var qrImageURL string
+	gatewayRefID := inv.GatewayRefID
 	if qrisStr == "" || expiresAt.Before(time.Now().Add(30*time.Second)) {
 		if s.gateway == nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
@@ -345,7 +397,7 @@ func (s *Server) handleGenerateQRIS(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		gwOrderID := fmt.Sprintf("%s-%d", inv.InvoiceID, time.Now().Unix()%100000)
+		gwOrderID := sanitizeGatewayOrderID(inv.InvoiceID, time.Now().Unix()%100000)
 		res, err := s.gateway.CreateQRIS(r.Context(), gwOrderID, totalIDR)
 		if err != nil {
 			log.Printf("gateway create qris error place=%s room=%s: %v", placeSlug, roomNum, err)
@@ -368,6 +420,7 @@ func (s *Server) handleGenerateQRIS(w http.ResponseWriter, r *http.Request) {
 		}
 		qrisStr = res.QRISString
 		qrImageURL = res.QRImageURL
+		gatewayRefID = res.GatewayRefID
 		expiresAt = res.ExpiresAt
 	} else if strings.HasPrefix(qrisStr, "http://") || strings.HasPrefix(qrisStr, "https://") {
 		qrImageURL = qrisStr
@@ -386,7 +439,7 @@ func (s *Server) handleGenerateQRIS(w http.ResponseWriter, r *http.Request) {
 		dataURL = qrImageURL
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"status":            "UNPAID",
 		"invoice_id":        inv.InvoiceID,
 		"base_amount_idr":   inv.AmountIDR,
@@ -395,7 +448,39 @@ func (s *Server) handleGenerateQRIS(w http.ResponseWriter, r *http.Request) {
 		"qr_image_data_url": dataURL,
 		"expires_at":        expiresAt.UTC().Format(time.RFC3339),
 		"server_now":        time.Now().UTC().Format(time.RFC3339),
-	})
+	}
+	if !s.paymentIsProduction {
+		sandboxQRURL := qrImageURL
+		if sandboxQRURL == "" && gatewayRefID != "" {
+			sandboxQRURL = "https://api.sandbox.midtrans.com/v4/qris/" + gatewayRefID + "/qr-code"
+		}
+		if sandboxQRURL != "" {
+			resp["sandbox_qr_url"] = sandboxQRURL
+			resp["sandbox_simulator_url"] = "https://simulator.sandbox.midtrans.com/v2/qris/index"
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// sanitizeGatewayOrderID strips characters Midtrans rejects (e.g. spaces in room names) and enforces 50-char limit.
+func sanitizeGatewayOrderID(invoiceID string, suffix int64) string {
+	var b strings.Builder
+	for _, r := range invoiceID {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '~' || r == '.' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	base := strings.Trim(b.String(), "-")
+	if base == "" {
+		base = "INV"
+	}
+	suf := fmt.Sprintf("-%d", suffix)
+	if maxBase := 50 - len(suf); len(base) > maxBase {
+		base = strings.TrimRight(base[:maxBase], "-")
+	}
+	return base + suf
 }
 
 func (s *Server) handlePaymentStatus(w http.ResponseWriter, r *http.Request) {
@@ -417,6 +502,7 @@ func (s *Server) handlePaymentStatus(w http.ResponseWriter, r *http.Request) {
 				inv.Status = "PAID"
 				t := ev.PaidAt.In(wibZone)
 				inv.PaidAt = &t
+				s.notifyPaidReceipt(inv.InvoiceID, "QRIS")
 			}
 		}
 	}
@@ -449,8 +535,46 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "db update failed", http.StatusInternalServerError)
 			return
 		}
+		s.notifyPaidReceipt(ev.InvoiceID, "QRIS")
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
+}
+
+func (s *Server) notifyPaidReceipt(orderOrInvoiceID, method string) {
+	s.notifyPaidReceiptWithDelay(orderOrInvoiceID, method, 0)
+}
+
+func (s *Server) notifyPaidReceiptWithDelay(orderOrInvoiceID, method string, delay time.Duration) {
+	if s.notifier == nil || !s.notifier.Enabled() || s.vault == nil {
+		return
+	}
+	inv, err := s.db.GetInvoiceByOrderOrID(orderOrInvoiceID)
+	if err != nil || inv == nil || inv.Status != "PAID" {
+		return
+	}
+	phone, err := s.vault.GetTenantPhone(inv.PlaceSlug, inv.RoomNumber)
+	if err != nil || phone == "" {
+		return
+	}
+	claimed, err := s.db.ClaimNotification(inv.InvoiceID, db.NotifKindPaidReceipt, s.now())
+	if err != nil || !claimed {
+		return
+	}
+	placeName := inv.PlaceSlug
+	if place, err := s.db.GetPlace(inv.PlaceSlug); err == nil && place != nil && place.Name != "" {
+		placeName = place.Name
+	}
+	paidAt := s.now()
+	if inv.PaidAt != nil {
+		paidAt = *inv.PaidAt
+	}
+	msg := notify.FormatPaidReceiptMessage(placeName, inv.RoomNumber, inv.BillingPeriod, inv.AmountIDR, method, paidAt, inv.InvoiceID)
+	invoiceID := inv.InvoiceID
+	s.notifier.SendAsyncDelayed(phone, msg, delay, func(sendErr error) {
+		if sendErr != nil {
+			_ = s.db.ReleaseNotification(invoiceID, db.NotifKindPaidReceipt)
+		}
+	})
 }
 
 func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
@@ -1295,6 +1419,13 @@ func ViewLabel(view string) string {
 func FormatTimeWIB(t time.Time) string {
 	local := t.In(wibZone)
 	return fmt.Sprintf("%d %s %d, %02d:%02d WIB", local.Day(), indoMonthsShort[local.Month()-1], local.Year(), local.Hour(), local.Minute())
+}
+
+func FormatTimePtrWIB(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return FormatTimeWIB(*t)
 }
 
 func (s *Server) authenticatedAdmin(r *http.Request) (string, bool) {

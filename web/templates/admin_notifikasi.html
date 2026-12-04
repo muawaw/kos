@@ -1,0 +1,101 @@
+{{define "content"}}
+<header class="site-header">
+  <div class="container header-inner">
+    <div class="header-left">
+      <a class="btn btn--secondary btn--sm" href="/atur" aria-label="Kembali ke Dashboard">&#8592; Kembali</a>
+      <div>
+        <h1>Notifikasi WhatsApp Admin</h1>
+        <p class="helper" style="margin:2px 0 0;">Penerima alert saat ada bukti pembayaran menunggu verifikasi.</p>
+      </div>
+    </div>
+    <button type="button" class="btn btn--secondary" data-open-menu aria-expanded="false">&#9776; Menu</button>
+  </div>
+</header>
+
+<main class="container">
+  {{if not .FonnteEnabled}}
+  <div class="alert alert--error" role="status" style="margin-bottom:14px;">
+    FONNTE_TOKEN belum diisi di .env server. Nomor tetap bisa disimpan, tapi pesan WhatsApp baru terkirim setelah token diatur.
+  </div>
+  {{end}}
+
+  <div class="toolbar">
+    <p class="helper" style="margin:0;">
+      Semua nomor aktif di bawah ini akan dikirimi WhatsApp otomatis ketika ada bukti transfer atau pembayaran tunai yang perlu dicek manual.
+    </p>
+    <button type="button" class="btn btn--primary" id="btn-open-create-notify">+ Tambah Penerima</button>
+  </div>
+
+  <div id="notify-notice" class="alert hidden" role="status" aria-live="polite"></div>
+
+  {{if eq (len .Phones) 0}}
+  <div class="empty-state" role="status">
+    <p>Belum ada nomor WhatsApp admin terdaftar. Tambahkan nomor kamu atau pengurus kos supaya langsung dapat alert saat ada bukti masuk.</p>
+  </div>
+  {{else}}
+  <section class="admin-list" aria-label="Daftar penerima notifikasi WhatsApp">
+    {{range .Phones}}
+    <div class="admin-row">
+      <div class="admin-row__info">
+        <div class="user-row__head">
+          <h2 class="room-card__name">{{.Label}} · <span class="num">{{.PhoneMasked}}</span></h2>
+          {{if .IsActive}}
+            <span class="badge badge--paid">&#10003; AKTIF</span>
+          {{else}}
+            <span class="badge badge--vacant">NONAKTIF</span>
+          {{end}}
+        </div>
+      </div>
+      <div class="admin-row__actions">
+        {{if .IsActive}}
+        <button type="button" class="btn btn--secondary" data-toggle-notify="{{.ID}}" data-next-active="false">Nonaktifkan</button>
+        {{else}}
+        <button type="button" class="btn btn--primary" data-toggle-notify="{{.ID}}" data-next-active="true">Aktifkan</button>
+        {{end}}
+        <button type="button" class="btn btn--danger" data-delete-notify="{{.ID}}" data-notify-label="{{.Label}} ({{.PhoneMasked}})">Hapus</button>
+      </div>
+    </div>
+    {{end}}
+  </section>
+  {{end}}
+</main>
+
+<dialog id="dialog-create-notify" class="sheet" aria-labelledby="create-notify-title">
+  <h2 id="create-notify-title">Tambah Penerima Notifikasi WA</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <form id="form-create-notify">
+    <div class="field">
+      <label for="notify-label">Nama / Label</label>
+      <input id="notify-label" name="label" type="text" placeholder="Contoh: Owner, Penjaga Karawang" required>
+    </div>
+    <div class="field">
+      <label for="notify-phone">Nomor WhatsApp</label>
+      <input id="notify-phone" name="phone" type="tel" inputmode="tel" autocomplete="off" placeholder="Contoh: 081234567890" required>
+      <p class="helper">Nomor disimpan terenkripsi AES-256-GCM di server dan hanya tampil 4 digit terakhir.</p>
+    </div>
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--primary">Simpan Nomor</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="admin-menu-drawer" class="drawer" aria-label="Menu navigasi admin">
+  <div class="drawer__head">
+    <strong>Menu Admin</strong>
+    <button type="button" class="btn btn--secondary btn--sm" data-close-dialog>Tutup</button>
+  </div>
+  <nav class="drawer__nav">
+    <a class="drawer__link" href="/atur">Dashboard Lokasi</a>
+    <a class="drawer__link" href="/atur/verifikasi">Verifikasi Pembayaran</a>
+    <a class="drawer__link" href="/atur/print-qr">Stiker QR Pintu</a>
+    <a class="drawer__link" href="/atur/bank">Rekening Bank Transfer</a>
+    <a class="drawer__link drawer__link--active" href="/atur/notifikasi" aria-current="page">Notifikasi WhatsApp</a>
+    <a class="drawer__link" href="/atur/users">Pengguna &amp; Role</a>
+    <a class="drawer__link" href="/">Status Kamar (Beranda)</a>
+    <form method="POST" action="/atur/logout" style="margin:8px 0 0;">
+      <button type="submit" class="btn btn--danger btn--full">Keluar</button>
+    </form>
+  </nav>
+</dialog>
+{{end}}

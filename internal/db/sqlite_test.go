@@ -267,3 +267,50 @@ func TestPlacesRoomsTenantsBanksAndProofsCRUD(t *testing.T) {
 		t.Fatalf("expected b2 auto-activated and updated, got %+v (err=%v)", active, err)
 	}
 }
+
+func TestRepairBrokenPaymentProofsFK(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "legacy.db")
+	s, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	// Simulate the legacy migration bug where payment_proofs references "invoices_old".
+	_, _ = s.DB.Exec(`PRAGMA foreign_keys = OFF`)
+	_, _ = s.DB.Exec(`DROP TABLE payment_proofs`)
+	_, err = s.DB.Exec(`CREATE TABLE payment_proofs (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		invoice_id TEXT NOT NULL,
+		room_number TEXT NOT NULL,
+		method TEXT NOT NULL,
+		file_path TEXT NOT NULL DEFAULT '',
+		status TEXT NOT NULL DEFAULT 'PENDING_MANUAL',
+		ocr_note TEXT NOT NULL DEFAULT '',
+		reviewed_by TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		expires_at DATETIME NOT NULL,
+		deleted_at DATETIME,
+		place_slug TEXT NOT NULL DEFAULT 'tempat-1',
+		FOREIGN KEY (invoice_id) REFERENCES "invoices_old"(invoice_id)
+	)`)
+	if err != nil {
+		t.Fatalf("create broken payment_proofs: %v", err)
+	}
+	_ = s.Close()
+
+	// Re-opening must auto-repair payment_proofs FK to reference invoices(invoice_id).
+	s2, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("re-Open: %v", err)
+	}
+	defer s2.Close()
+
+	now := time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC)
+	_ = s2.SeedRooms([]Room{{PlaceSlug: "tempat-1", RoomNumber: "tes transfer", Floor: 1, MonthlyPrice: 1500000, DueDay: 5}})
+	inv, err := s2.AssignRoom("tempat-1", "tes transfer", "Budi", 5, now)
+	if err != nil {
+		t.Fatalf("AssignRoom: %v", err)
+	}
+	if _, err := s2.CreatePaymentProof(inv.InvoiceID, "tempat-1", "tes transfer", MethodBankTransfer, "2026-12/test.jpg", now.Add(24*time.Hour)); err != nil {
+		t.Fatalf("CreatePaymentProof after repair failed: %v", err)
+	}
+}

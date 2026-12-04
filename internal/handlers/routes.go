@@ -2,12 +2,59 @@ package handlers
 
 import (
 	"io/fs"
+	"log"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/muawaw/kos/web"
 )
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	sr.status = code
+	sr.ResponseWriter.WriteHeader(code)
+}
+
+// withLoggingAndRecovery catches panics and writes low-volume stdout logs for journalctl only.
+func withLoggingAndRecovery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		defer func() {
+			if pv := recover(); pv != nil {
+				log.Printf("[PANIC] %s %s: %v", r.Method, r.URL.Path, pv)
+				if strings.HasPrefix(r.URL.Path, "/api/") {
+					writeJSON(rec, http.StatusInternalServerError, map[string]string{
+						"error": "Terjadi kesalahan internal server. Coba lagi sebentar.",
+					})
+				} else {
+					http.Error(rec, "Terjadi kesalahan internal server.", http.StatusInternalServerError)
+				}
+				return
+			}
+			// Skip static assets and routine polling GETs to keep journalctl small.
+			p := r.URL.Path
+			if strings.HasPrefix(p, "/static/") || p == "/sw.js" || p == "/manifest.json" {
+				return
+			}
+			dur := time.Since(start).Milliseconds()
+			switch {
+			case rec.status >= 500:
+				log.Printf("[ERR] %d %s %s %dms", rec.status, r.Method, p, dur)
+			case rec.status == http.StatusUnauthorized || rec.status == http.StatusForbidden || rec.status == http.StatusTooManyRequests:
+				log.Printf("[WARN] %d %s %s %dms", rec.status, r.Method, p, dur)
+			case r.Method != http.MethodGet && (strings.HasPrefix(p, "/api/") || p == "/atur/login" || p == "/login" || p == "/atur/logout"):
+				log.Printf("[API] %d %s %s %dms", rec.status, r.Method, p, dur)
+			}
+		}()
+		next.ServeHTTP(rec, r)
+	})
+}
 
 // Route declares one HTTP endpoint in a single-glance manifest (similar to JSX <Route />).
 type Route struct {
@@ -47,6 +94,7 @@ func (s *Server) RouteTable() []Route {
 		{Method: "GET", Path: "/atur/verifikasi", Access: "auth:payment.verify", Page: "admin_verifikasi.html", Handler: s.handleAdminVerifikasiPage},
 		{Method: "GET", Path: "/atur/proofs/{id}/image", Access: "auth:payment.verify", Page: "media", Handler: s.handleProofImage},
 		{Method: "GET", Path: "/atur/bank", Access: "auth:bank.manage", Page: "admin_bank.html", Handler: s.handleAdminBankPage},
+		{Method: "GET", Path: "/atur/notifikasi", Access: "auth:super_admin|admin_user", Page: "admin_notifikasi.html", Handler: s.handleAdminNotifyPage},
 		{Method: "GET", Path: "/atur/users", Access: "auth:user.manage|role.manage", Page: "admin_users.html", Handler: s.handleAdminUsersPage},
 
 		// Admin Mutation APIs
@@ -64,6 +112,11 @@ func (s *Server) RouteTable() []Route {
 		{Method: "POST", Path: "/api/atur/bank/update", Access: "auth:bank.manage", Page: "api", Handler: s.handleAdminUpdateBank},
 		{Method: "POST", Path: "/api/atur/bank/activate", Access: "auth:bank.manage", Page: "api", Handler: s.handleAdminActivateBank},
 		{Method: "POST", Path: "/api/atur/bank/delete", Access: "auth:bank.manage", Page: "api", Handler: s.handleAdminDeleteBank},
+		{Method: "GET", Path: "/api/atur/bank/challenge", Access: "auth:super_admin|admin_user", Page: "api", Handler: s.handleAdminBankChallenge},
+		{Method: "POST", Path: "/api/atur/bank/reveal", Access: "auth:super_admin|admin_user", Page: "api", Handler: s.handleAdminBankReveal},
+		{Method: "POST", Path: "/api/atur/notifikasi", Access: "auth:super_admin|admin_user", Page: "api", Handler: s.handleAdminCreateNotifyPhone},
+		{Method: "POST", Path: "/api/atur/notifikasi/toggle", Access: "auth:super_admin|admin_user", Page: "api", Handler: s.handleAdminToggleNotifyPhone},
+		{Method: "POST", Path: "/api/atur/notifikasi/delete", Access: "auth:super_admin|admin_user", Page: "api", Handler: s.handleAdminDeleteNotifyPhone},
 		{Method: "POST", Path: "/api/atur/invoice/status", Access: "auth:payment.verify", Page: "api", Handler: s.handleAdminInvoiceStatus},
 		{Method: "POST", Path: "/api/atur/proofs/approve", Access: "auth:payment.verify", Page: "api", Handler: s.handleApproveProof},
 		{Method: "POST", Path: "/api/atur/proofs/reject", Access: "auth:payment.verify", Page: "api", Handler: s.handleRejectProof},
@@ -95,7 +148,7 @@ func (s *Server) Routes() http.Handler {
 	staticHandler := http.StripPrefix("/static/", http.FileServer(http.FS(staticSub)))
 
 	// Dispatch /static/, legacy /bayar/{room}, and sliding idle auto-logout before ServeMux.
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/static/") {
 			staticHandler.ServeHTTP(w, r)
 			return
@@ -128,4 +181,5 @@ func (s *Server) Routes() http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+	return withLoggingAndRecovery(handler)
 }

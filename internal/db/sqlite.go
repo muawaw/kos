@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS payment_proofs (
     status TEXT NOT NULL DEFAULT 'PENDING_MANUAL',
     ocr_note TEXT NOT NULL DEFAULT '',
     reviewed_by TEXT NOT NULL DEFAULT '',
+    reviewed_at DATETIME,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     expires_at DATETIME NOT NULL,
     deleted_at DATETIME,
@@ -110,6 +111,23 @@ CREATE TABLE IF NOT EXISTS roles (
     is_editable INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS notification_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    invoice_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(invoice_id, kind)
+);
+
+CREATE TABLE IF NOT EXISTS admin_notify_phones (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    label TEXT NOT NULL DEFAULT '',
+    phone_enc TEXT NOT NULL,
+    phone_masked TEXT NOT NULL,
+    is_active BOOLEAN NOT NULL DEFAULT 1,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 `
 
@@ -304,6 +322,61 @@ func (s *Store) migrateSchema() error {
 	}
 	if ok, _ := s.hasColumn("payment_proofs", "place_slug"); !ok {
 		if _, err := s.DB.Exec(`ALTER TABLE payment_proofs ADD COLUMN place_slug TEXT NOT NULL DEFAULT 'tempat-1'`); err != nil {
+			return err
+		}
+	}
+	if ok, _ := s.hasColumn("payment_proofs", "reviewed_at"); !ok {
+		if _, err := s.DB.Exec(`ALTER TABLE payment_proofs ADD COLUMN reviewed_at DATETIME`); err != nil {
+			return err
+		}
+	}
+	// Repair legacy migration bug where renaming invoices->invoices_old rewrote payment_proofs FK to "invoices_old".
+	var proofDDL string
+	if err := s.DB.QueryRow(`SELECT COALESCE(sql, '') FROM sqlite_master WHERE type = 'table' AND name = 'payment_proofs'`).Scan(&proofDDL); err == nil && strings.Contains(proofDDL, "invoices_old") {
+		if _, err := s.DB.Exec(`PRAGMA foreign_keys = OFF;`); err != nil {
+			return err
+		}
+		tx, err := s.DB.Begin()
+		if err != nil {
+			_, _ = s.DB.Exec(`PRAGMA foreign_keys = ON;`)
+			return err
+		}
+		repairStmts := []string{
+			`CREATE TABLE payment_proofs_fixed (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				invoice_id TEXT NOT NULL,
+				place_slug TEXT NOT NULL DEFAULT 'tempat-1',
+				room_number TEXT NOT NULL,
+				method TEXT NOT NULL,
+				file_path TEXT NOT NULL DEFAULT '',
+				status TEXT NOT NULL DEFAULT 'PENDING_MANUAL',
+				ocr_note TEXT NOT NULL DEFAULT '',
+				reviewed_by TEXT NOT NULL DEFAULT '',
+				reviewed_at DATETIME,
+				created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+				expires_at DATETIME NOT NULL,
+				deleted_at DATETIME,
+				FOREIGN KEY (invoice_id) REFERENCES invoices(invoice_id)
+			)`,
+			`INSERT INTO payment_proofs_fixed (id, invoice_id, place_slug, room_number, method, file_path, status, ocr_note, reviewed_by, reviewed_at, created_at, expires_at, deleted_at)
+			 SELECT id, invoice_id, place_slug, room_number, method, file_path, status, ocr_note, reviewed_by, reviewed_at, created_at, expires_at, deleted_at FROM payment_proofs`,
+			`DROP TABLE payment_proofs`,
+			`ALTER TABLE payment_proofs_fixed RENAME TO payment_proofs`,
+			`CREATE INDEX IF NOT EXISTS idx_proofs_status ON payment_proofs(status, created_at)`,
+			`CREATE INDEX IF NOT EXISTS idx_proofs_expires ON payment_proofs(expires_at, deleted_at)`,
+		}
+		for _, q := range repairStmts {
+			if _, err := tx.Exec(q); err != nil {
+				_ = tx.Rollback()
+				_, _ = s.DB.Exec(`PRAGMA foreign_keys = ON;`)
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			_, _ = s.DB.Exec(`PRAGMA foreign_keys = ON;`)
+			return err
+		}
+		if _, err := s.DB.Exec(`PRAGMA foreign_keys = ON;`); err != nil {
 			return err
 		}
 	}
@@ -923,5 +996,158 @@ func generateInvoiceID(placeSlug, roomNumber string, now time.Time) string {
 	_, _ = rand.Read(buf)
 	suffix := strings.ToUpper(hex.EncodeToString(buf))
 	tag := strings.ToUpper(strings.ReplaceAll(placeSlug, "-", ""))
-	return fmt.Sprintf("INV-%s-%s-%s-%s", now.Format("200601"), tag, roomNumber, suffix)
+	var roomTag strings.Builder
+	for _, r := range strings.TrimSpace(roomNumber) {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			roomTag.WriteRune(r)
+		} else {
+			roomTag.WriteByte('-')
+		}
+	}
+	rn := strings.Trim(roomTag.String(), "-")
+	if rn == "" {
+		rn = "ROOM"
+	}
+	return fmt.Sprintf("INV-%s-%s-%s-%s", now.Format("200601"), tag, rn, suffix)
+}
+
+const (
+	NotifKindDueD3        = "due_d3"
+	NotifKindPaidReceipt  = "paid_receipt"
+	NotifKindAdminPending = "admin_pending"
+)
+
+type AdminNotifyPhone struct {
+	ID          int64     `json:"id"`
+	Label       string    `json:"label"`
+	PhoneEnc    string    `json:"-"`
+	PhoneMasked string    `json:"phone_masked"`
+	IsActive    bool      `json:"is_active"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+func (s *Store) ListAdminNotifyPhones() ([]AdminNotifyPhone, error) {
+	rows, err := s.DB.Query(`
+		SELECT id, label, phone_enc, phone_masked, is_active, created_at
+		FROM admin_notify_phones
+		ORDER BY is_active DESC, id DESC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AdminNotifyPhone
+	for rows.Next() {
+		var p AdminNotifyPhone
+		if err := rows.Scan(&p.ID, &p.Label, &p.PhoneEnc, &p.PhoneMasked, &p.IsActive, &p.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListActiveAdminNotifyPhones() ([]AdminNotifyPhone, error) {
+	all, err := s.ListAdminNotifyPhones()
+	if err != nil {
+		return nil, err
+	}
+	var active []AdminNotifyPhone
+	for _, p := range all {
+		if p.IsActive {
+			active = append(active, p)
+		}
+	}
+	return active, nil
+}
+
+func (s *Store) CreateAdminNotifyPhone(label, phoneEnc, phoneMasked string) (int64, error) {
+	label = strings.TrimSpace(label)
+	if label == "" {
+		label = "Admin"
+	}
+	if strings.TrimSpace(phoneEnc) == "" {
+		return 0, errors.New("nomor WhatsApp tidak valid")
+	}
+	res, err := s.DB.Exec(`
+		INSERT INTO admin_notify_phones (label, phone_enc, phone_masked, is_active)
+		VALUES (?, ?, ?, 1)
+	`, label, phoneEnc, phoneMasked)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+func (s *Store) ToggleAdminNotifyPhone(id int64, active bool) error {
+	res, err := s.DB.Exec(`UPDATE admin_notify_phones SET is_active = ? WHERE id = ?`, active, id)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return errors.New("penerima notifikasi tidak ditemukan")
+	}
+	return nil
+}
+
+func (s *Store) DeleteAdminNotifyPhone(id int64) error {
+	res, err := s.DB.Exec(`DELETE FROM admin_notify_phones WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return errors.New("penerima notifikasi tidak ditemukan")
+	}
+	return nil
+}
+
+// ClaimNotification atomically records a notification send slot for (invoiceID, kind).
+// Returns (true, nil) if newly claimed, or (false, nil) if already sent.
+func (s *Store) ClaimNotification(invoiceID, kind string, now time.Time) (bool, error) {
+	invoiceID = strings.TrimSpace(invoiceID)
+	kind = strings.TrimSpace(kind)
+	if invoiceID == "" || kind == "" {
+		return false, errors.New("invoice_id and kind are required")
+	}
+	res, err := s.DB.Exec(`
+		INSERT OR IGNORE INTO notification_logs (invoice_id, kind, sent_at)
+		VALUES (?, ?, ?)
+	`, invoiceID, kind, now.UTC())
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// ReleaseNotification removes a claimed slot if delivery failed so a future retry can send.
+func (s *Store) ReleaseNotification(invoiceID, kind string) error {
+	_, err := s.DB.Exec(`DELETE FROM notification_logs WHERE invoice_id = ? AND kind = ?`,
+		strings.TrimSpace(invoiceID), strings.TrimSpace(kind))
+	return err
+}
+
+func (s *Store) GetInvoiceByOrderOrID(orderOrInvoiceID string) (*Invoice, error) {
+	id := strings.TrimSpace(orderOrInvoiceID)
+	if id == "" {
+		return nil, nil
+	}
+	row := s.DB.QueryRow(`
+		SELECT invoice_id, place_slug, room_number, billing_period, amount_idr, due_date, status,
+		       COALESCE(gateway_order_id, ''), COALESCE(qris_string, ''), qris_expires_at, COALESCE(gateway_ref_id, ''),
+		       created_at, paid_at, days_delta
+		FROM invoices
+		WHERE invoice_id = ? OR gateway_order_id = ?
+		LIMIT 1
+	`, id, id)
+	inv, err := scanInvoice(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return inv, err
 }

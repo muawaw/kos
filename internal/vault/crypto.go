@@ -71,6 +71,23 @@ func (s *Store) DecryptBankAccount(encoded string) (string, error) {
 	return string(plain), nil
 }
 
+// EncryptPhone normalizes and encrypts a tenant phone number with AES-256-GCM for server-side notifications.
+func (s *Store) EncryptPhone(rawPhone string) (string, error) {
+	normalized, err := NormalizePhone(rawPhone)
+	if err != nil {
+		return "", err
+	}
+	return s.EncryptBankAccount(normalized)
+}
+
+// DecryptPhone decrypts an AES-256-GCM encrypted tenant phone number in memory only.
+func (s *Store) DecryptPhone(encoded string) (string, error) {
+	if strings.TrimSpace(encoded) == "" {
+		return "", nil
+	}
+	return s.DecryptBankAccount(encoded)
+}
+
 // MaskAccountNumber keeps only the last 4 digits visible for safe admin lists.
 func MaskAccountNumber(raw string) string {
 	clean := strings.TrimSpace(raw)

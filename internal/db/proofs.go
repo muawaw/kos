@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -29,6 +30,7 @@ type PaymentProof struct {
 	Status     string
 	OCRNote    string
 	ReviewedBy string
+	ReviewedAt *time.Time
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	DeletedAt  *time.Time
@@ -52,11 +54,11 @@ func (s *Store) CreatePaymentProof(invoiceID, placeSlug, roomNumber, method, fil
 
 func (s *Store) GetPaymentProof(id int64) (*PaymentProof, error) {
 	var p PaymentProof
-	var deletedAt sql.NullTime
+	var reviewedAt, deletedAt sql.NullTime
 	err := s.DB.QueryRow(`
 		SELECT p.id, p.invoice_id, p.place_slug, COALESCE(pl.name, p.place_slug),
 		       p.room_number, COALESCE(r.tenant_name, ''), COALESCE(i.amount_idr, 0),
-		       p.method, p.file_path, p.status, p.ocr_note, p.reviewed_by,
+		       p.method, p.file_path, p.status, p.ocr_note, p.reviewed_by, p.reviewed_at,
 		       p.created_at, p.expires_at, p.deleted_at
 		FROM payment_proofs p
 		LEFT JOIN places pl ON pl.slug = p.place_slug
@@ -66,7 +68,7 @@ func (s *Store) GetPaymentProof(id int64) (*PaymentProof, error) {
 	`, id).Scan(
 		&p.ID, &p.InvoiceID, &p.PlaceSlug, &p.PlaceName,
 		&p.RoomNumber, &p.TenantName, &p.AmountIDR,
-		&p.Method, &p.FilePath, &p.Status, &p.OCRNote, &p.ReviewedBy,
+		&p.Method, &p.FilePath, &p.Status, &p.OCRNote, &p.ReviewedBy, &reviewedAt,
 		&p.CreatedAt, &p.ExpiresAt, &deletedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -74,6 +76,50 @@ func (s *Store) GetPaymentProof(id int64) (*PaymentProof, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if reviewedAt.Valid {
+		t := reviewedAt.Time
+		p.ReviewedAt = &t
+	}
+	if deletedAt.Valid {
+		t := deletedAt.Time
+		p.DeletedAt = &t
+	}
+	return &p, nil
+}
+
+// GetLatestRoomProof returns the most recent payment proof for a room's current billing period.
+func (s *Store) GetLatestRoomProof(placeSlug, roomNumber, period string) (*PaymentProof, error) {
+	placeSlug = s.resolvePlace(placeSlug)
+	var p PaymentProof
+	var reviewedAt, deletedAt sql.NullTime
+	err := s.DB.QueryRow(`
+		SELECT p.id, p.invoice_id, p.place_slug, COALESCE(pl.name, p.place_slug),
+		       p.room_number, COALESCE(r.tenant_name, ''), COALESCE(i.amount_idr, 0),
+		       p.method, p.file_path, p.status, p.ocr_note, p.reviewed_by, p.reviewed_at,
+		       p.created_at, p.expires_at, p.deleted_at
+		FROM payment_proofs p
+		JOIN invoices i ON i.invoice_id = p.invoice_id
+		LEFT JOIN places pl ON pl.slug = p.place_slug
+		LEFT JOIN rooms r ON r.place_slug = p.place_slug AND r.room_number = p.room_number
+		WHERE p.place_slug = ? AND p.room_number = ? AND i.billing_period = ?
+		ORDER BY p.id DESC
+		LIMIT 1
+	`, placeSlug, strings.TrimSpace(roomNumber), strings.TrimSpace(period)).Scan(
+		&p.ID, &p.InvoiceID, &p.PlaceSlug, &p.PlaceName,
+		&p.RoomNumber, &p.TenantName, &p.AmountIDR,
+		&p.Method, &p.FilePath, &p.Status, &p.OCRNote, &p.ReviewedBy, &reviewedAt,
+		&p.CreatedAt, &p.ExpiresAt, &deletedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if reviewedAt.Valid {
+		t := reviewedAt.Time
+		p.ReviewedAt = &t
 	}
 	if deletedAt.Valid {
 		t := deletedAt.Time
@@ -111,7 +157,7 @@ func (s *Store) ListPaymentProofs(placeSlug string, limit int) ([]PaymentProof, 
 		rows, err = s.DB.Query(`
 			SELECT p.id, p.invoice_id, p.place_slug, COALESCE(pl.name, p.place_slug),
 			       p.room_number, COALESCE(r.tenant_name, ''), COALESCE(i.amount_idr, 0),
-			       p.method, p.file_path, p.status, p.ocr_note, p.reviewed_by,
+			       p.method, p.file_path, p.status, p.ocr_note, p.reviewed_by, p.reviewed_at,
 			       p.created_at, p.expires_at, p.deleted_at
 			FROM payment_proofs p
 			LEFT JOIN places pl ON pl.slug = p.place_slug
@@ -129,7 +175,7 @@ func (s *Store) ListPaymentProofs(placeSlug string, limit int) ([]PaymentProof, 
 		rows, err = s.DB.Query(`
 			SELECT p.id, p.invoice_id, p.place_slug, COALESCE(pl.name, p.place_slug),
 			       p.room_number, COALESCE(r.tenant_name, ''), COALESCE(i.amount_idr, 0),
-			       p.method, p.file_path, p.status, p.ocr_note, p.reviewed_by,
+			       p.method, p.file_path, p.status, p.ocr_note, p.reviewed_by, p.reviewed_at,
 			       p.created_at, p.expires_at, p.deleted_at
 			FROM payment_proofs p
 			LEFT JOIN places pl ON pl.slug = p.place_slug
@@ -151,14 +197,18 @@ func (s *Store) ListPaymentProofs(placeSlug string, limit int) ([]PaymentProof, 
 	var out []PaymentProof
 	for rows.Next() {
 		var p PaymentProof
-		var deletedAt sql.NullTime
+		var reviewedAt, deletedAt sql.NullTime
 		if err := rows.Scan(
 			&p.ID, &p.InvoiceID, &p.PlaceSlug, &p.PlaceName,
 			&p.RoomNumber, &p.TenantName, &p.AmountIDR,
-			&p.Method, &p.FilePath, &p.Status, &p.OCRNote, &p.ReviewedBy,
+			&p.Method, &p.FilePath, &p.Status, &p.OCRNote, &p.ReviewedBy, &reviewedAt,
 			&p.CreatedAt, &p.ExpiresAt, &deletedAt,
 		); err != nil {
 			return nil, err
+		}
+		if reviewedAt.Valid {
+			t := reviewedAt.Time
+			p.ReviewedAt = &t
 		}
 		if deletedAt.Valid {
 			t := deletedAt.Time
@@ -181,9 +231,9 @@ func (s *Store) UpdateProofOCRResult(id int64, status, note string) error {
 func (s *Store) ReviewPaymentProof(id int64, status, reviewer, note string) error {
 	_, err := s.DB.Exec(`
 		UPDATE payment_proofs
-		SET status = ?, reviewed_by = ?, ocr_note = CASE WHEN ? != '' THEN ? ELSE ocr_note END
+		SET status = ?, reviewed_by = ?, reviewed_at = ?, ocr_note = CASE WHEN ? != '' THEN ? ELSE ocr_note END
 		WHERE id = ?
-	`, status, reviewer, note, note, id)
+	`, status, reviewer, time.Now().UTC(), note, note, id)
 	return err
 }
 

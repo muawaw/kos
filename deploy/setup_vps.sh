@@ -76,6 +76,16 @@ EnvironmentFile=-/opt/kosan/.env
 EOF
 
 systemctl daemon-reload
+# Cap systemd-journald disk usage so stdout/journalctl logs never fill the VPS disk.
+mkdir -p /etc/systemd/journald.conf.d
+cat <<'EOF' > /etc/systemd/journald.conf.d/kosan-limit.conf
+[Journal]
+SystemMaxUse=50M
+MaxRetentionSec=7day
+RateLimitIntervalSec=30s
+RateLimitBurst=200
+EOF
+systemctl restart systemd-journald || true
 # Enable services on boot without starting yet: fill /opt/kosan/.env and run ./kosan --init-admin first.
 systemctl enable kosan caddy
 

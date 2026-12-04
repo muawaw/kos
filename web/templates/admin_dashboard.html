@@ -168,6 +168,7 @@
     {{end}}
     {{if .CanManageBanks}}
     <a class="drawer__link" href="/atur/bank">Rekening Bank Transfer</a>
+    <a class="drawer__link" href="/atur/notifikasi">Notifikasi WhatsApp</a>
     {{end}}
     {{if .CanManageUsers}}
     <a class="drawer__link" href="/atur/users">Pengguna &amp; Role</a>
@@ -199,7 +200,7 @@
     </div>
     <div class="field">
       <label for="new-room-price">Harga Bulanan (Rupiah)</label>
-      <input id="new-room-price" type="number" min="50000" step="10000" value="1500000" required>
+      <input id="new-room-price" type="text" inputmode="numeric" autocomplete="off" data-money-input value="1.500.000" placeholder="1.500.000" required>
     </div>
     <div class="field">
       <label for="new-room-due">Tanggal Jatuh Tempo Default</label>
@@ -228,7 +229,7 @@
     </div>
     <div class="field">
       <label for="edit-room-price">Harga Bulanan (Rupiah)</label>
-      <input id="edit-room-price" type="number" min="50000" step="10000" required>
+      <input id="edit-room-price" type="text" inputmode="numeric" autocomplete="off" data-money-input placeholder="1.500.000" required>
     </div>
     <div class="field">
       <label for="edit-room-due">Tanggal Jatuh Tempo Default</label>
@@ -318,7 +319,7 @@
     <input type="hidden" id="price-room-input" name="room_number">
     <div class="field">
       <label for="price-amount">Harga Bulanan (Rupiah)</label>
-      <input id="price-amount" name="monthly_price" type="number" min="50000" step="10000" required>
+      <input id="price-amount" name="monthly_price" type="text" inputmode="numeric" autocomplete="off" data-money-input placeholder="1.500.000" required>
     </div>
     <div class="sheet__actions">
       <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>

@@ -22,6 +22,14 @@
     </div>
     <a class="btn btn--primary btn--full" href="/">Kembali ke Home</a>
   </section>
+  {{else if .IsPendingVerification}}
+  <section class="panel" aria-live="polite">
+    <div class="alert alert--info" role="status">
+      <strong>Menunggu Verifikasi</strong><br>
+      Bukti pembayaran untuk Kamar {{.RoomNumber}} sedang diverifikasi (estimasi 10 sampai 30 menit). Kamu tidak perlu kirim bukti lagi. Silakan muat ulang halaman ini nanti untuk cek status terbaru.
+    </div>
+    <a class="btn btn--secondary btn--full" href="/{{.PlaceSlug}}/bayar/{{.RoomNumber}}" style="margin-top:12px;">Muat Ulang Status</a>
+  </section>
   {{else if .IsAlreadyPaid}}
   <section class="panel">
     <div class="alert alert--success" role="status">
@@ -36,6 +44,11 @@
   </section>
   {{else}}
   <section id="state-verify" class="panel">
+    {{if .RejectedNote}}
+    <div class="alert alert--error" role="alert" style="margin-bottom:12px;">
+      Bukti pembayaran sebelumnya ditolak: {{.RejectedNote}}. Silakan bayar ulang atau gunakan QRIS agar langsung terverifikasi.
+    </div>
+    {{end}}
     <div class="price-box">
       <p class="price-box__label">Tagihan Bulan {{.PeriodLabel}}</p>
       <p id="selected-price" class="price-box__amount num">{{formatIDR .AmountIDR}}</p>
@@ -101,7 +114,7 @@
               <span class="method-card__body">
                 <span class="method-card__top">
                   <span class="method-card__title">Transfer Bank</span>
-                  <span class="method-tag">5–10 Menit</span>
+                  <span class="method-tag">10–30 Menit</span>
                 </span>
                 <span class="method-card__desc">Upload screenshot bukti transfer, dicek otomatis di latar belakang.</span>
               </span>
@@ -172,6 +185,17 @@
       <a id="qris-download" class="btn btn--secondary btn--full" href="#" download="QRIS-Kamar.png">
         Simpan Gambar QR ke Galeri
       </a>
+      <div id="sandbox-qris-helper" class="sub-panel hidden" style="margin-top:12px;">
+        <p class="helper" style="margin:0 0 6px;"><strong>Mode Sandbox Midtrans</strong>: salin URL gambar QR lalu tempel di simulator.</p>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <input id="sandbox-qr-url" type="text" readonly style="flex:1; min-width:180px; font-size:0.85rem;">
+          <button type="button" id="btn-copy-sandbox-qr" class="btn btn--secondary btn--sm">Salin URL</button>
+        </div>
+        <p class="helper" style="margin:8px 0 0; display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+          <a id="sandbox-simulator-link" href="https://simulator.sandbox.midtrans.com/v2/qris/index" target="_blank" rel="noopener noreferrer">Buka Midtrans QRIS Simulator</a>
+          <span id="sandbox-copy-status" role="status" aria-live="polite"></span>
+        </p>
+      </div>
       <p class="helper" style="text-align:center;">
         Kalau bayar pakai HP ini, simpan gambar QR-nya lalu buka aplikasi bank/e-wallet dan pilih "Upload dari Galeri".
       </p>
@@ -191,7 +215,8 @@
     <div class="success-view">
       <h2>Bukti Pembayaran Diterima</h2>
       <p id="proof-sent-msg"></p>
-      <p class="helper">Kamu bisa tutup halaman ini. Status kamar akan berubah menjadi LUNAS setelah verifikasi selesai.</p>
+      <p class="helper">Estimasi verifikasi 10 sampai 30 menit. Silakan muat ulang halaman ini nanti untuk cek status terbaru.</p>
+      <a class="btn btn--secondary btn--full" href="/{{.PlaceSlug}}/bayar/{{.RoomNumber}}" style="margin-top:12px;">Muat Ulang Status</a>
     </div>
   </section>
 

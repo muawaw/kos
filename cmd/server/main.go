@@ -19,6 +19,7 @@ import (
 	"github.com/muawaw/kos/internal/db"
 	"github.com/muawaw/kos/internal/gateway"
 	"github.com/muawaw/kos/internal/handlers"
+	"github.com/muawaw/kos/internal/notify"
 	"github.com/muawaw/kos/internal/storage"
 	"github.com/muawaw/kos/internal/vault"
 )
@@ -60,9 +61,10 @@ func main() {
 		log.Printf("warning: migrate legacy admins.json: %v", err)
 	}
 
+	isProd := strings.EqualFold(os.Getenv("PAYMENT_IS_PRODUCTION"), "true")
 	gw, err := gateway.New(gateway.Config{
 		Provider:           envOr("PAYMENT_PROVIDER", "midtrans"),
-		IsProduction:       strings.EqualFold(os.Getenv("PAYMENT_IS_PRODUCTION"), "true"),
+		IsProduction:       isProd,
 		MidtransServerKey:  os.Getenv("MIDTRANS_SERVER_KEY"),
 		XenditSecretKey:    os.Getenv("XENDIT_SECRET_KEY"),
 		XenditWebhookToken: os.Getenv("XENDIT_WEBHOOK_TOKEN"),
@@ -76,19 +78,25 @@ func main() {
 	stopCleanup := startRetentionCleaner(store, mediaStore)
 	defer stopCleanup()
 
+	notifier := notify.NewFonnteClient(os.Getenv("FONNTE_TOKEN"))
+	stopDueReminder := startDueReminderScheduler(store, v, notifier, os.Getenv("APP_DOMAIN"))
+	defer stopDueReminder()
+
 	srv, err := handlers.New(handlers.Config{
-		DB:      store,
-		Vault:   v,
-		Gateway: gw,
-		Media:   mediaStore,
+		DB:       store,
+		Vault:    v,
+		Gateway:  gw,
+		Media:    mediaStore,
+		Notifier: notifier,
 		Bank: handlers.BankInfo{
 			BankName:      envOr("BANK_NAME", "BCA"),
 			AccountNumber: envOr("BANK_ACCOUNT_NUMBER", "Belum diatur di .env"),
 			AccountHolder: envOr("BANK_ACCOUNT_HOLDER", "Pemilik Kos"),
 		},
-		SessionKey:   hmacSecret,
-		Domain:       os.Getenv("APP_DOMAIN"),
-		SecureCookie: strings.EqualFold(os.Getenv("APP_ENV"), "production"),
+		SessionKey:          hmacSecret,
+		Domain:              os.Getenv("APP_DOMAIN"),
+		SecureCookie:        strings.EqualFold(os.Getenv("APP_ENV"), "production"),
+		PaymentIsProduction: isProd,
 	})
 	if err != nil {
 		log.Fatalf("init handlers: %v", err)
@@ -287,6 +295,48 @@ func startRetentionCleaner(store *db.Store, media *storage.MediaStore) func() {
 			case <-ticker.C:
 				runOnce()
 			case <-stop:
+				return
+			}
+		}
+	}()
+	return func() { close(stop) }
+}
+
+// startDueReminderScheduler sends daily D-3 WhatsApp reminders at 09:00 WIB (Asia/Jakarta).
+func startDueReminderScheduler(store *db.Store, v *vault.Store, notifier *notify.FonnteClient, domain string) func() {
+	if notifier == nil || !notifier.Enabled() {
+		return func() {}
+	}
+	loc, err := time.LoadLocation("Asia/Jakarta")
+	if err != nil {
+		loc = time.FixedZone("WIB", 7*3600)
+	}
+	nextRun := func(now time.Time) time.Duration {
+		nowWIB := now.In(loc)
+		target := time.Date(nowWIB.Year(), nowWIB.Month(), nowWIB.Day(), 9, 0, 0, 0, loc)
+		if !nowWIB.Before(target) {
+			target = target.AddDate(0, 0, 1)
+		}
+		return target.Sub(nowWIB)
+	}
+
+	stop := make(chan struct{})
+	go func() {
+		for {
+			wait := nextRun(time.Now())
+			timer := time.NewTimer(wait)
+			select {
+			case <-timer.C:
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+				sent, err := notify.RunDueD3Reminders(ctx, store, v, notifier, domain, time.Now())
+				cancel()
+				if err != nil {
+					log.Printf("due reminder scheduler error: %v", err)
+				} else if sent > 0 {
+					log.Printf("due reminder scheduler: sent %d D-3 WhatsApp reminder(s)", sent)
+				}
+			case <-stop:
+				timer.Stop()
 				return
 			}
 		}

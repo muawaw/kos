@@ -1,17 +1,44 @@
 (function () {
   "use strict";
 
-  // Safe HTTP response parser so non-JSON or 5xx errors always surface a readable message.
+  // Console-only API/error logger so diagnostics stay in browser DevTools, never server disk.
+  function logAPI(method, url, status, ok, errMsg) {
+    if (ok) {
+      console.info("[API]", method, url, status);
+    } else {
+      console.error("[API]", method, url, status, errMsg || "request failed");
+    }
+  }
+
+  window.addEventListener("error", function (ev) {
+    console.error("[UI Error]", ev.message, ev.filename + ":" + ev.lineno);
+  });
+  window.addEventListener("unhandledrejection", function (ev) {
+    console.error("[UI Promise]", ev.reason);
+  });
+
+  function friendlyHTTPError(status, fallback) {
+    if (status === 401) return "Sesi login habis atau autentikasi gagal. Silakan coba lagi.";
+    if (status === 403) return "Akses ditolak: akun ini tidak punya izin untuk aksi tersebut.";
+    if (status === 404) return "Data tidak ditemukan.";
+    if (status === 429) return "Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.";
+    if (status >= 500) return "Terjadi gangguan di server (HTTP " + status + "). Coba lagi sebentar.";
+    return fallback || ("Permintaan gagal (HTTP " + status + "). Coba lagi ya.");
+  }
+
+  // Safe HTTP response parser so non-JSON or 5xx HTML pages never leak raw markup into alerts.
   function parseResponse(res) {
     return res.text().then(function (txt) {
       var body = {};
       try {
         body = txt ? JSON.parse(txt) : {};
       } catch (_) {
-        body = { error: txt ? txt.trim() : ("Terjadi kesalahan server (HTTP " + res.status + ").") };
+        var clean = (txt || "").trim();
+        var looksHTML = clean.charAt(0) === "<";
+        body = { error: (!looksHTML && clean) ? clean : friendlyHTTPError(res.status) };
       }
       if (!res.ok && !body.error) {
-        body.error = "Permintaan gagal (HTTP " + res.status + "). Coba lagi ya.";
+        body.error = friendlyHTTPError(res.status);
       }
       return { ok: res.ok, status: res.status, body: body };
     });
@@ -294,6 +321,23 @@
       });
     }
 
+    var copySandboxQRBtn = document.getElementById("btn-copy-sandbox-qr");
+    if (copySandboxQRBtn) {
+      copySandboxQRBtn.addEventListener("click", function () {
+        var inp = document.getElementById("sandbox-qr-url");
+        var st = document.getElementById("sandbox-copy-status");
+        if (!inp || !inp.value) return;
+        inp.select();
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(inp.value).then(function () {
+            if (st) st.textContent = "URL disalin.";
+          });
+        } else if (st) {
+          st.textContent = "Teks dipilih, tekan Ctrl+C.";
+        }
+      });
+    }
+
     if (revealBankBtn) {
       revealBankBtn.addEventListener("click", function () {
         clearPayErrors();
@@ -386,6 +430,23 @@
             qrImg.src = result.body.qr_image_data_url;
             downloadLink.href = result.body.qr_image_data_url;
             downloadLink.download = "QRIS-Kamar-" + roomNumber + ".png";
+            var sandboxBox = document.getElementById("sandbox-qris-helper");
+            var sandboxUrlInput = document.getElementById("sandbox-qr-url");
+            var sandboxSimLink = document.getElementById("sandbox-simulator-link");
+            var sandboxCopyStatus = document.getElementById("sandbox-copy-status");
+            if (sandboxBox && sandboxUrlInput) {
+              if (result.body.sandbox_qr_url) {
+                sandboxUrlInput.value = result.body.sandbox_qr_url;
+                if (sandboxSimLink && result.body.sandbox_simulator_url) {
+                  sandboxSimLink.href = result.body.sandbox_simulator_url;
+                }
+                if (sandboxCopyStatus) sandboxCopyStatus.textContent = "";
+                sandboxBox.classList.remove("hidden");
+              } else {
+                sandboxUrlInput.value = "";
+                sandboxBox.classList.add("hidden");
+              }
+            }
             stateA.classList.add("hidden");
             stateB.classList.remove("hidden");
             startPolling(roomNumber);
@@ -492,8 +553,9 @@
     })
       .then(parseResponse)
       .then(function (res) {
+        logAPI("POST", url, res.status, res.ok, res.body.error);
         if (!res.ok) {
-          var msg = res.body.error || opts.fallbackError || "Gagal menyimpan perubahan.";
+          var msg = res.body.error || opts.fallbackError || friendlyHTTPError(res.status);
           if (!showDialogError(dialog, msg)) notice(msg, true);
           return false;
         }
@@ -505,8 +567,9 @@
         }
         return true;
       })
-      .catch(function () {
-        var msg = "Koneksi terputus. Cek internet lalu coba lagi.";
+      .catch(function (err) {
+        logAPI("POST", url, 0, false, err && err.message);
+        var msg = "Koneksi terputus atau server tidak merespons. Cek internet lalu coba lagi.";
         if (!showDialogError(dialog, msg)) notice(msg, true);
         return false;
       })
@@ -572,7 +635,30 @@
     });
   }
 
-  // Admin verification queue (approve / reject with note / delete proofs).
+  // Admin verification queue (image preview modal / approve / reject with note / delete proofs).
+  var proofImageDlg = document.getElementById("dialog-proof-image");
+  bindDialogClose(proofImageDlg);
+  if (proofImageDlg) {
+    proofImageDlg.addEventListener("close", function () {
+      var img = document.getElementById("proof-image-full");
+      if (img) img.src = "";
+    });
+  }
+  document.querySelectorAll("[data-open-proof-image]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!proofImageDlg) return;
+      var src = btn.getAttribute("data-open-proof-image") || "";
+      var title = btn.getAttribute("data-proof-title") || "Bukti Pembayaran";
+      var titleEl = document.getElementById("proof-image-title");
+      var imgEl = document.getElementById("proof-image-full");
+      var rawLink = document.getElementById("proof-image-raw-link");
+      if (titleEl) titleEl.textContent = title;
+      if (imgEl) imgEl.src = src;
+      if (rawLink) rawLink.href = src;
+      proofImageDlg.showModal();
+    });
+  });
+
   document.querySelectorAll("[data-approve-proof]").forEach(function (btn) {
     btn.addEventListener("click", function () {
       var id = parseInt(btn.getAttribute("data-approve-proof"), 10);
@@ -674,11 +760,44 @@
   bindDialogClose(vacateDialog);
   bindDialogClose(priceDialog);
 
+  function formatMoneyDigits(val) {
+    var digits = String(val == null ? "" : val).replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+    if (!digits) return "";
+    return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  }
+
+  function parseMoneyDigits(val) {
+    var digits = String(val == null ? "" : val).replace(/\D/g, "");
+    return digits ? parseInt(digits, 10) : 0;
+  }
+
+  document.querySelectorAll("[data-money-input]").forEach(function (input) {
+    input.value = formatMoneyDigits(input.value);
+    input.addEventListener("input", function () {
+      var prev = input.value;
+      var caret = input.selectionStart == null ? prev.length : input.selectionStart;
+      var digitsBefore = prev.slice(0, caret).replace(/\D/g, "").length;
+      var formatted = formatMoneyDigits(prev);
+      input.value = formatted;
+      if (document.activeElement === input && input.setSelectionRange) {
+        var pos = 0;
+        var seen = 0;
+        while (pos < formatted.length && seen < digitsBefore) {
+          if (/\d/.test(formatted[pos])) seen++;
+          pos++;
+        }
+        input.setSelectionRange(pos, pos);
+      }
+    });
+  });
+
   var openRoomBtn = document.getElementById("btn-open-create-room");
   if (openRoomBtn && createRoomDlg) {
     openRoomBtn.addEventListener("click", function () {
       clearDialogError(createRoomDlg);
       document.getElementById("form-create-room").reset();
+      var newPriceEl = document.getElementById("new-room-price");
+      if (newPriceEl) newPriceEl.value = formatMoneyDigits(newPriceEl.value || "1500000");
       document.getElementById("new-room-place").value = getActivePlace(openRoomBtn);
       createRoomDlg.showModal();
     });
@@ -691,7 +810,7 @@
         place_slug: document.getElementById("new-room-place").value,
         room_number: document.getElementById("new-room-number").value.trim(),
         floor: parseInt(document.getElementById("new-room-floor").value, 10),
-        monthly_price: parseInt(document.getElementById("new-room-price").value, 10),
+        monthly_price: parseMoneyDigits(document.getElementById("new-room-price").value),
         due_day: parseInt(document.getElementById("new-room-due").value, 10)
       }, { dialog: createRoomDlg, form: createRoomForm, fallbackError: "Gagal menambah kamar." });
     });
@@ -707,7 +826,7 @@
       document.getElementById("edit-room-old-number").value = room;
       document.getElementById("edit-room-number").value = room;
       document.getElementById("edit-room-floor").value = btn.getAttribute("data-floor") || "1";
-      document.getElementById("edit-room-price").value = btn.getAttribute("data-price") || "";
+      document.getElementById("edit-room-price").value = formatMoneyDigits(btn.getAttribute("data-price") || "");
       document.getElementById("edit-room-due").value = btn.getAttribute("data-due-day") || "5";
       editRoomDlg.showModal();
     });
@@ -722,7 +841,7 @@
         old_room_number: document.getElementById("edit-room-old-number").value,
         room_number: document.getElementById("edit-room-number").value.trim(),
         floor: parseInt(document.getElementById("edit-room-floor").value, 10),
-        monthly_price: parseInt(document.getElementById("edit-room-price").value, 10),
+        monthly_price: parseMoneyDigits(document.getElementById("edit-room-price").value),
         due_day: parseInt(document.getElementById("edit-room-due").value, 10)
       }, { dialog: editRoomDlg, form: editRoomForm, fallbackError: "Gagal mengubah data kamar." });
     });
@@ -832,7 +951,7 @@
       document.getElementById("price-room-title").textContent = "Ubah Harga Kamar " + room;
       document.getElementById("price-place-input").value = getActivePlace(btn);
       document.getElementById("price-room-input").value = room;
-      document.getElementById("price-amount").value = btn.getAttribute("data-price") || "";
+      document.getElementById("price-amount").value = formatMoneyDigits(btn.getAttribute("data-price") || "");
       priceDialog.showModal();
     });
   });
@@ -844,7 +963,7 @@
       postJSON("/api/atur/price", {
         place_slug: document.getElementById("price-place-input").value,
         room_number: document.getElementById("price-room-input").value,
-        monthly_price: parseInt(document.getElementById("price-amount").value, 10)
+        monthly_price: parseMoneyDigits(document.getElementById("price-amount").value)
       }, { dialog: priceDialog, form: priceForm, fallbackError: "Gagal mengubah harga kamar." });
     });
   }
@@ -1190,6 +1309,127 @@
     });
   }
 
+  var revealBankDlg = document.getElementById("dialog-reveal-bank");
+  bindDialogClose(revealBankDlg);
+  var revealHideTimer = null;
+
+  function clearRevealedBank() {
+    if (revealHideTimer) {
+      clearTimeout(revealHideTimer);
+      revealHideTimer = null;
+    }
+    var resultBox = document.getElementById("reveal-bank-result");
+    var numEl = document.getElementById("reveal-bank-number");
+    var copyStatus = document.getElementById("reveal-bank-copy-status");
+    if (resultBox) resultBox.classList.add("hidden");
+    if (numEl) numEl.textContent = "";
+    if (copyStatus) copyStatus.textContent = "";
+  }
+
+  function loadBankChallenge() {
+    var promptEl = document.getElementById("reveal-bank-prompt");
+    var tokenEl = document.getElementById("reveal-bank-token");
+    var answerEl = document.getElementById("reveal-bank-answer");
+    if (promptEl) promptEl.textContent = "Memuat verifikasi...";
+    if (tokenEl) tokenEl.value = "";
+    if (answerEl) answerEl.value = "";
+    fetch("/api/atur/bank/challenge", { cache: "no-store" })
+      .then(parseResponse)
+      .then(function (res) {
+        logAPI("GET", "/api/atur/bank/challenge", res.status, res.ok, res.body.error);
+        if (!res.ok) throw new Error(res.body.error || friendlyHTTPError(res.status));
+        if (promptEl) promptEl.textContent = res.body.prompt || "Selesaikan verifikasi:";
+        if (tokenEl) tokenEl.value = res.body.token || "";
+        if (answerEl) answerEl.focus();
+      })
+      .catch(function (err) {
+        logAPI("GET", "/api/atur/bank/challenge", 0, false, err && err.message);
+        if (promptEl) promptEl.textContent = "Verifikasi gagal dimuat";
+        showDialogError(revealBankDlg, err.message || "Gagal memuat verifikasi.");
+      });
+  }
+
+  if (revealBankDlg) {
+    revealBankDlg.addEventListener("close", clearRevealedBank);
+  }
+
+  document.querySelectorAll("[data-open-reveal-bank]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!revealBankDlg) return;
+      clearDialogError(revealBankDlg);
+      clearRevealedBank();
+      var id = btn.getAttribute("data-open-reveal-bank");
+      var name = btn.getAttribute("data-bank-name") || "";
+      var holder = btn.getAttribute("data-bank-holder") || "";
+      var masked = btn.getAttribute("data-bank-masked") || "";
+      document.getElementById("reveal-bank-id").value = id;
+      var meta = document.getElementById("reveal-bank-meta");
+      if (meta) {
+        meta.textContent = name + " (" + masked + ") · a.n. " + holder;
+      }
+      revealBankDlg.showModal();
+      loadBankChallenge();
+    });
+  });
+
+  var refreshChallengeBtn = document.getElementById("btn-refresh-bank-challenge");
+  if (refreshChallengeBtn) {
+    refreshChallengeBtn.addEventListener("click", function () {
+      clearDialogError(revealBankDlg);
+      clearRevealedBank();
+      loadBankChallenge();
+    });
+  }
+
+  var revealBankForm = document.getElementById("form-reveal-bank");
+  if (revealBankForm) {
+    revealBankForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      clearDialogError(revealBankDlg);
+      var submitBtn = revealBankForm.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
+      fetch("/api/atur/bank/reveal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: parseInt(document.getElementById("reveal-bank-id").value, 10),
+          token: document.getElementById("reveal-bank-token").value,
+          answer: document.getElementById("reveal-bank-answer").value.trim()
+        })
+      })
+        .then(parseResponse)
+        .then(function (res) {
+          logAPI("POST", "/api/atur/bank/reveal", res.status, res.ok, res.body.error);
+          if (!res.ok) throw new Error(res.body.error || friendlyHTTPError(res.status));
+          document.getElementById("reveal-bank-number").textContent = res.body.account_number || "";
+          document.getElementById("reveal-bank-result").classList.remove("hidden");
+          document.getElementById("reveal-bank-copy-status").textContent = "Nomor disembunyikan otomatis dalam 30 detik.";
+          if (revealHideTimer) clearTimeout(revealHideTimer);
+          revealHideTimer = setTimeout(clearRevealedBank, 30000);
+        })
+        .catch(function (err) {
+          clearRevealedBank();
+          showDialogError(revealBankDlg, err.message || "Verifikasi gagal.");
+          loadBankChallenge();
+        })
+        .finally(function () {
+          if (submitBtn) submitBtn.disabled = false;
+        });
+    });
+  }
+
+  var copyBankBtn = document.getElementById("btn-copy-bank-number");
+  if (copyBankBtn) {
+    copyBankBtn.addEventListener("click", function () {
+      var num = (document.getElementById("reveal-bank-number") || {}).textContent || "";
+      if (!num || !navigator.clipboard) return;
+      navigator.clipboard.writeText(num).then(function () {
+        var st = document.getElementById("reveal-bank-copy-status");
+        if (st) st.textContent = "Nomor rekening disalin ke clipboard.";
+      });
+    });
+  }
+
   // Places CRUD (/atur).
   var createPlaceDlg = document.getElementById("dialog-create-place");
   var editPlaceDlg = document.getElementById("dialog-edit-place");
@@ -1264,4 +1504,57 @@
       }, { dialog: deletePlaceDlg, form: deletePlaceForm, notice: showPlaceNotice, fallbackError: "Gagal menghapus lokasi." });
     });
   }
+
+  // Admin WhatsApp notification recipients (/atur/notifikasi).
+  var showNotifyNotice = makeNotice(document.getElementById("notify-notice"));
+  var createNotifyDlg = document.getElementById("dialog-create-notify");
+  bindDialogClose(createNotifyDlg);
+
+  var openNotifyBtn = document.getElementById("btn-open-create-notify");
+  if (openNotifyBtn && createNotifyDlg) {
+    openNotifyBtn.addEventListener("click", function () {
+      clearDialogError(createNotifyDlg);
+      var f = document.getElementById("form-create-notify");
+      if (f) f.reset();
+      createNotifyDlg.showModal();
+    });
+  }
+
+  var createNotifyForm = document.getElementById("form-create-notify");
+  if (createNotifyForm) {
+    createNotifyForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      postJSON("/api/atur/notifikasi", {
+        label: document.getElementById("notify-label").value.trim(),
+        phone: document.getElementById("notify-phone").value.trim()
+      }, { dialog: createNotifyDlg, form: createNotifyForm, notice: showNotifyNotice, fallbackError: "Gagal menambah nomor notifikasi." });
+    });
+  }
+
+  document.querySelectorAll("[data-toggle-notify]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      btn.disabled = true;
+      postJSON("/api/atur/notifikasi/toggle", {
+        id: parseInt(btn.getAttribute("data-toggle-notify"), 10),
+        is_active: btn.getAttribute("data-next-active") === "true"
+      }, { notice: showNotifyNotice, fallbackError: "Gagal mengubah status penerima." }).then(function (ok) {
+        if (!ok) btn.disabled = false;
+      });
+    });
+  });
+
+  document.querySelectorAll("[data-delete-notify]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var id = parseInt(btn.getAttribute("data-delete-notify"), 10);
+      var label = btn.getAttribute("data-notify-label") || "nomor ini";
+      if (!window.confirm("Yakin mau hapus penerima notifikasi " + label + "?")) return;
+      btn.disabled = true;
+      postJSON("/api/atur/notifikasi/delete", { id: id }, {
+        notice: showNotifyNotice,
+        fallbackError: "Gagal menghapus nomor notifikasi."
+      }).then(function (ok) {
+        if (!ok) btn.disabled = false;
+      });
+    });
+  });
 })();

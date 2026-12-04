@@ -40,6 +40,7 @@ type AdminsFile struct {
 
 type TenantAssignment struct {
 	PhoneHMAC  string `json:"phone_hmac"`
+	PhoneEnc   string `json:"phone_enc,omitempty"`
 	DueDay     int    `json:"due_day"`
 	AssignedAt string `json:"assigned_at"`
 }
@@ -218,6 +219,10 @@ func (s *Store) AssignTenant(placeSlug, roomNumber, rawPhone string, dueDay int,
 	if err != nil {
 		return err
 	}
+	phoneEnc, err := s.EncryptPhone(rawPhone)
+	if err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -233,6 +238,7 @@ func (s *Store) AssignTenant(placeSlug, roomNumber, rawPhone string, dueDay int,
 	}
 	tf.Assignments[tenantSlotKey(placeSlug, roomNumber)] = &TenantAssignment{
 		PhoneHMAC:  phoneHMAC,
+		PhoneEnc:   phoneEnc,
 		DueDay:     dueDay,
 		AssignedAt: now.Format(time.RFC3339),
 	}
@@ -278,6 +284,29 @@ func (s *Store) VerifyTenantPhone(placeSlug, roomNumber, rawPhone string) (bool,
 		return false, nil
 	}
 	return hmac.Equal([]byte(candidate), []byte(a.PhoneHMAC)), nil
+}
+
+// GetTenantPhone decrypts and returns a tenant's normalized phone (628...) in memory only.
+// Returns ("", nil) when no assignment exists or an older assignment has no PhoneEnc yet.
+func (s *Store) GetTenantPhone(placeSlug, roomNumber string) (string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	tf, err := s.readTenantsLocked()
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
+	}
+	a := tf.Assignments[tenantSlotKey(placeSlug, roomNumber)]
+	if a == nil && (placeSlug == "" || placeSlug == "tempat-1") {
+		a = tf.Assignments[roomNumber]
+	}
+	if a == nil || a.PhoneEnc == "" {
+		return "", nil
+	}
+	return s.DecryptPhone(a.PhoneEnc)
 }
 
 func (s *Store) RenamePlace(oldSlug, newSlug string) error {

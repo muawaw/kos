@@ -1,12 +1,20 @@
 package handlers
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/muawaw/kos/internal/db"
 	"github.com/muawaw/kos/internal/vault"
@@ -130,10 +138,132 @@ func (s *Server) handleAdminBankPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, http.StatusOK, "admin_bank.html", map[string]any{
-		"Title":       "Rekening Bank Transfer",
-		"User":        u,
-		"CurrentUser": u,
-		"Banks":       banks,
+		"Title":         "Rekening Bank Transfer",
+		"User":          u,
+		"CurrentUser":   u,
+		"Banks":         banks,
+		"CanRevealBank": canRevealBank(u),
+	})
+}
+
+func canRevealBank(u *db.User) bool {
+	if u == nil {
+		return false
+	}
+	return u.Role == db.RoleSuperAdmin || u.Role == db.RoleAdminUser
+}
+
+func (s *Server) signBankChallenge(username string, expUnix int64, answer string) string {
+	payload := fmt.Sprintf("bank_reveal|%s|%d|%s", username, expUnix, answer)
+	mac := hmac.New(sha256.New, s.sessionKey)
+	mac.Write([]byte(payload))
+	sig := hex.EncodeToString(mac.Sum(nil))
+	return base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf("%s|%d|%s", username, expUnix, sig)))
+}
+
+func (s *Server) verifyBankChallenge(token, username, answer string) bool {
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(token))
+	if err != nil {
+		return false
+	}
+	parts := strings.Split(string(raw), "|")
+	if len(parts) != 3 {
+		return false
+	}
+	if parts[0] != username {
+		return false
+	}
+	expUnix, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || s.now().Unix() > expUnix {
+		return false
+	}
+	payload := fmt.Sprintf("bank_reveal|%s|%d|%s", username, expUnix, strings.TrimSpace(answer))
+	mac := hmac.New(sha256.New, s.sessionKey)
+	mac.Write([]byte(payload))
+	expectedSig := hex.EncodeToString(mac.Sum(nil))
+	return hmac.Equal([]byte(parts[2]), []byte(expectedSig))
+}
+
+func (s *Server) handleAdminBankChallenge(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.authenticatedUser(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
+		return
+	}
+	if !canRevealBank(u) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Hanya Super Admin dan Admin User yang boleh melihat nomor rekening."})
+		return
+	}
+	n1, err1 := rand.Int(rand.Reader, big.NewInt(40))
+	n2, err2 := rand.Int(rand.Reader, big.NewInt(17))
+	if err1 != nil || err2 != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Gagal membuat tantangan verifikasi."})
+		return
+	}
+	a := int(n1.Int64()) + 10
+	b := int(n2.Int64()) + 3
+	exp := s.now().Add(2 * time.Minute).Unix()
+	token := s.signBankChallenge(u.Username, exp, strconv.Itoa(a+b))
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]string{
+		"token":  token,
+		"prompt": fmt.Sprintf("Berapa hasil dari %d + %d?", a, b),
+	})
+}
+
+func (s *Server) handleAdminBankReveal(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.authenticatedUser(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
+		return
+	}
+	if !canRevealBank(u) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Hanya Super Admin dan Admin User yang boleh melihat nomor rekening."})
+		return
+	}
+	var req struct {
+		ID     int64  `json:"id"`
+		Token  string `json:"token"`
+		Answer string `json:"answer"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
+		return
+	}
+	if req.ID <= 0 || strings.TrimSpace(req.Token) == "" || strings.TrimSpace(req.Answer) == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Lengkapi jawaban verifikasi terlebih dahulu."})
+		return
+	}
+	if !s.verifyBankChallenge(req.Token, u.Username, req.Answer) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Jawaban verifikasi salah atau kedaluwarsa. Coba soal baru."})
+		return
+	}
+	banks, err := s.db.ListBankAccounts()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Gagal memuat data rekening."})
+		return
+	}
+	var target *db.BankAccount
+	for i := range banks {
+		if banks[i].ID == req.ID {
+			target = &banks[i]
+			break
+		}
+	}
+	if target == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "Rekening bank tidak ditemukan."})
+		return
+	}
+	plain, err := s.vault.DecryptBankAccount(target.AccountNumberEnc)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Gagal mendekripsi nomor rekening."})
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]string{
+		"bank_name":      target.BankName,
+		"account_number": plain,
+		"account_holder": target.AccountHolder,
 	})
 }
 
@@ -496,7 +626,122 @@ func (s *Server) handleAdminInvoiceStatus(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Tidak punya akses ke lokasi kos ini."})
 		return
 	}
-	if err := s.db.SetRoomInvoiceStatus(placeSlug, req.RoomNumber, s.now().Format("2006-01"), req.Status); err != nil {
+	period := s.now().Format("2006-01")
+	if err := s.db.SetRoomInvoiceStatus(placeSlug, req.RoomNumber, period, req.Status); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if strings.EqualFold(strings.TrimSpace(req.Status), "PAID") {
+		if inv, err := s.db.GetCurrentInvoice(placeSlug, req.RoomNumber, period); err == nil && inv != nil {
+			s.notifyPaidReceipt(inv.InvoiceID, "Konfirmasi Admin")
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
+}
+
+func (s *Server) handleAdminNotifyPage(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.authenticatedUser(r)
+	if !ok {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	if !canRevealBank(u) {
+		http.Error(w, "Akses ditolak: hanya Super Admin dan Admin User yang bisa mengatur notifikasi WhatsApp.", http.StatusForbidden)
+		return
+	}
+	phones, err := s.db.ListAdminNotifyPhones()
+	if err != nil {
+		http.Error(w, "Gagal memuat daftar penerima notifikasi.", http.StatusInternalServerError)
+		return
+	}
+	s.render(w, http.StatusOK, "admin_notifikasi.html", map[string]any{
+		"Title":         "Notifikasi WhatsApp Admin",
+		"User":          u,
+		"CurrentUser":   u,
+		"Phones":        phones,
+		"FonnteEnabled": s.notifier != nil && s.notifier.Enabled(),
+	})
+}
+
+func (s *Server) handleAdminCreateNotifyPhone(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.authenticatedUser(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
+		return
+	}
+	if !canRevealBank(u) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Hanya Super Admin dan Admin User yang boleh menambah nomor notifikasi."})
+		return
+	}
+	var req struct {
+		Label string `json:"label"`
+		Phone string `json:"phone"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
+		return
+	}
+	normalized, err := vault.NormalizePhone(req.Phone)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Nomor WhatsApp tidak valid (contoh: 081234567890)."})
+		return
+	}
+	enc, err := s.vault.EncryptPhone(normalized)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Gagal mengenkripsi nomor WhatsApp."})
+		return
+	}
+	masked := vault.MaskAccountNumber(normalized)
+	if _, err := s.db.CreateAdminNotifyPhone(req.Label, enc, masked); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"ok": "true"})
+}
+
+func (s *Server) handleAdminToggleNotifyPhone(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.authenticatedUser(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
+		return
+	}
+	if !canRevealBank(u) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akses ditolak."})
+		return
+	}
+	var req struct {
+		ID       int64 `json:"id"`
+		IsActive bool  `json:"is_active"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
+		return
+	}
+	if err := s.db.ToggleAdminNotifyPhone(req.ID, req.IsActive); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
+}
+
+func (s *Server) handleAdminDeleteNotifyPhone(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.authenticatedUser(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
+		return
+	}
+	if !canRevealBank(u) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akses ditolak."})
+		return
+	}
+	var req struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
+		return
+	}
+	if err := s.db.DeleteAdminNotifyPhone(req.ID); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}

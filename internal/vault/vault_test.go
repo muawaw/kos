@@ -127,3 +127,34 @@ func TestRenameAndDeletePlaceAndRoom(t *testing.T) {
 		t.Fatalf("tempat-2 should still verify after deleting kos-utara: (%v, %v)", ok, err)
 	}
 }
+
+func TestPhoneEncRoundTripAndLegacyFallback(t *testing.T) {
+	dir := t.TempDir()
+	s := NewStore(dir, "phone-enc-secret")
+	if err := s.AssignTenant("tempat-1", "101", "0812-9988-7766", 5, time.Now()); err != nil {
+		t.Fatalf("AssignTenant: %v", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, "tenants.json"))
+	if err != nil {
+		t.Fatalf("ReadFile tenants.json: %v", err)
+	}
+	if strings.Contains(string(raw), "081299887766") || strings.Contains(string(raw), "6281299887766") {
+		t.Fatalf("raw phone leaked into tenants.json: %s", string(raw))
+	}
+
+	got, err := s.GetTenantPhone("tempat-1", "101")
+	if err != nil || got != "6281299887766" {
+		t.Fatalf("GetTenantPhone = (%q, %v), want 6281299887766", got, err)
+	}
+
+	// Simulate an older tenant assignment without PhoneEnc.
+	legacyJSON := `{"hmac_salt_version":"v1","assignments":{"tempat-1:102":{"phone_hmac":"deadbeef","due_day":5,"assigned_at":"2026-01-01T00:00:00Z"}}}`
+	if err := os.WriteFile(filepath.Join(dir, "tenants.json"), []byte(legacyJSON), 0o600); err != nil {
+		t.Fatalf("WriteFile legacy: %v", err)
+	}
+	legacyPhone, err := s.GetTenantPhone("tempat-1", "102")
+	if err != nil || legacyPhone != "" {
+		t.Fatalf("legacy GetTenantPhone = (%q, %v), want empty string with nil error", legacyPhone, err)
+	}
+}

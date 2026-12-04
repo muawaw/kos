@@ -42,6 +42,18 @@
         <p class="room-card__meta">a.n. {{.AccountHolder}}</p>
       </div>
       <div class="admin-row__actions">
+        {{if $.CanRevealBank}}
+        <button
+          type="button"
+          class="btn btn--secondary"
+          data-open-reveal-bank="{{.ID}}"
+          data-bank-name="{{.BankName}}"
+          data-bank-holder="{{.AccountHolder}}"
+          data-bank-masked="{{.AccountMasked}}"
+        >
+          Lihat Nomor
+        </button>
+        {{end}}
         {{if not .IsActive}}
         <button type="button" class="btn btn--primary" data-activate-bank="{{.ID}}">Jadikan Aktif</button>
         {{end}}
@@ -128,6 +140,38 @@
   </form>
 </dialog>
 
+{{if .CanRevealBank}}
+<dialog id="dialog-reveal-bank" class="sheet" aria-labelledby="reveal-bank-title">
+  <h2 id="reveal-bank-title">Lihat Nomor Rekening</h2>
+  <p class="helper" id="reveal-bank-meta" style="margin-top:0;"></p>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <form id="form-reveal-bank">
+    <input type="hidden" id="reveal-bank-id">
+    <input type="hidden" id="reveal-bank-token">
+    <div class="field">
+      <label for="reveal-bank-answer" id="reveal-bank-prompt">Memuat verifikasi...</label>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <input id="reveal-bank-answer" name="answer" type="text" inputmode="numeric" autocomplete="off" placeholder="Ketik jawaban angka" required>
+        <button type="button" class="btn btn--secondary btn--sm" id="btn-refresh-bank-challenge">Ganti Soal</button>
+      </div>
+      <p class="helper">Khusus Super Admin &amp; Admin User. Nomor disembunyikan otomatis saat dialog ditutup.</p>
+    </div>
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Tutup</button>
+      <button type="submit" class="btn btn--primary">Verifikasi &amp; Tampilkan</button>
+    </div>
+  </form>
+  <div id="reveal-bank-result" class="hidden" style="margin-top:16px; padding:14px; border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface-alt);">
+    <p class="helper" style="margin:0 0 6px;">Nomor Rekening Lengkap</p>
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+      <strong id="reveal-bank-number" class="num" style="font-size:1.25rem; letter-spacing:0.04em;"></strong>
+      <button type="button" class="btn btn--secondary btn--sm" id="btn-copy-bank-number">Salin</button>
+    </div>
+    <p class="helper" id="reveal-bank-copy-status" role="status" aria-live="polite" style="margin:6px 0 0;"></p>
+  </div>
+</dialog>
+{{end}}
+
 <dialog id="admin-menu-drawer" class="drawer" aria-label="Menu navigasi admin">
   <div class="drawer__head">
     <strong>Menu Admin</strong>
@@ -138,6 +182,7 @@
     <a class="drawer__link" href="/atur/verifikasi">Verifikasi Pembayaran</a>
     <a class="drawer__link" href="/atur/print-qr">Stiker QR Pintu</a>
     <a class="drawer__link drawer__link--active" href="/atur/bank" aria-current="page">Rekening Bank Transfer</a>
+    <a class="drawer__link" href="/atur/notifikasi">Notifikasi WhatsApp</a>
     <a class="drawer__link" href="/atur/users">Pengguna &amp; Role</a>
     <a class="drawer__link" href="/">Status Kamar (Beranda)</a>
     <form method="POST" action="/atur/logout" style="margin:8px 0 0;">
