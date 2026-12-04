@@ -10,6 +10,16 @@ Aplikasi web berbasis Go, SQLite (WAL), dan vault JSON terenkripsi untuk memanta
 
 Kamu bebas memakai aplikasi ini langsung apa adanya (tinggal konfigurasi dan jalan), atau mengubah kode sumbernya sesuai kebutuhan bisnis kosanmu. Semoga bermanfaat untuk sesama pemilik usaha kos.
 
+### Catatan keamanan dan privasi data
+
+Urusan keamanan sepenuhnya ada di tangan kamu, dan saya sangat menyarankan untuk menambah lapisan keamanan sendiri kalau aplikasi ini menyimpan data sensitif. Saat ini aplikasi hanya memakai enkripsi dasar (HMAC-SHA256 dan AES-256-GCM) supaya orang awam tidak mudah membaca data penting. Aplikasi ini belum pernah melalui pentest atau audit keamanan, jadi untuk praktisi keamanan atau developer berpengalaman mungkin masih terasa berisiko.
+
+Untuk verifikasi penghuni, saya sengaja memakai nomor HP dan bukan nomor KTP (NIK). Menyimpan nomor KTP berisiko tinggi terkait denda UU PDP, dan aplikasi ini juga belum mengikuti standar ISO 27001 tentang Sistem Manajemen Keamanan Informasi. Nomor HP dipilih sebagai pendekatan yang risikonya lebih rendah; sisanya silakan sesuaikan sendiri.
+
+### Catatan pembuat
+
+Proyek ini dibuat sepenuhnya dengan cara vibe coding memakai Gemini 4 Neon. Latar belakang saya adalah ABAP Developer, bukan Go Developer ataupun Web Developer, jadi jangan terlalu keras menilai kodenya. Saya hanya memanfaatkan tool Agentic AI yang ada. Di tengah tren banyak orang membuat SaaS dengan vibe coding lalu menjualnya, saya lebih memilih membagikannya secara open source. Saya sendiri sering terbantu oleh AI dan komunitas open source saat dulu kesulitan membangun aplikasi web, jadi saya senang kalau proyek ini bisa membantu pemilik usaha kos lainnya.
+
 ### Tampilan depan dan kustomisasi
 
 Frontend sengaja dibuat sederhana memakai template HTML Go, CSS biasa, dan Vanilla JS (`web/templates`, `web/static`) supaya tetap ringan, cepat dibuka di HP, dan fokus membantu proses pembayaran. Kalau kamu ingin tampilan yang lebih modern atau mau ganti ke framework frontend lain, silakan ubah atau bangun ulang UI/UX-nya sendiri.
@@ -127,6 +137,16 @@ Fonnte WhatsApp (sudah dites dan siap pakai):
 Mobile-oriented Go, SQLite (WAL), and encrypted JSON vault web app for boarding house (kosan) room monitoring and monthly rent collection. It runs under 50 MB RAM on a 1 GB Ubuntu VPS and stores no plain tenant phone numbers in SQLite or logs.
 
 You can run this project as-is after setting your keys, or modify the codebase to fit your own business. Hopefully it helps other boarding house owners manage daily payments more easily.
+
+### Security and data privacy
+
+Security is up to you, and I strongly encourage adding your own hardening since this app handles sensitive data. Right now it only uses basic encryption (HMAC-SHA256 and AES-256-GCM) so non-technical people cannot easily read sensitive fields. It has never been pentested or security-audited, so experienced engineers may consider it too risky out of the box.
+
+I use the tenant's mobile phone number as the verification key instead of an Indonesian ID card number (No. KTP). Storing KTP numbers carries real legal risk under Indonesia's UU PDP (Personal Data Protection Law), and this project is not built under ISO 27001 (Information Security Management System). Using a phone number is the less risky option; everything beyond that is up to you.
+
+### Author's note
+
+This project was vibe-coded with Gemini 4 Neon. My background is ABAP development, not Go or web development, so go easy on the code. I am just making the most of Agentic AI tools. In an era where people vibe-code SaaS apps and sell everything, I prefer sharing this as open source. I used to struggle building web apps myself and open source always came to the rescue, so I am glad if this helps fellow boarding house owners.
 
 ### Frontend and customization
 
