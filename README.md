@@ -10,6 +10,12 @@ Aplikasi web berbasis Go, SQLite (WAL), dan vault JSON terenkripsi untuk memanta
 
 Kamu bebas memakai aplikasi ini langsung apa adanya (tinggal konfigurasi dan jalan), atau mengubah kode sumbernya sesuai kebutuhan bisnis kosanmu. Semoga bermanfaat untuk sesama pemilik usaha kos.
 
+### Video tutorial
+
+https://github.com/muawaw/kos/raw/main/docs/kosan-tutorial.mp4
+
+Jika pemutar video tidak muncul, buka langsung [docs/kosan-tutorial.mp4](docs/kosan-tutorial.mp4).
+
 ### Catatan keamanan dan privasi data
 
 Urusan keamanan sepenuhnya ada di tangan kamu, dan saya sangat menyarankan untuk menambah lapisan keamanan sendiri kalau aplikasi ini menyimpan data sensitif. Saat ini aplikasi hanya memakai enkripsi dasar (HMAC-SHA256 dan AES-256-GCM) supaya orang awam tidak mudah membaca data penting. Aplikasi ini belum pernah melalui pentest atau audit keamanan, jadi untuk praktisi keamanan atau developer berpengalaman mungkin masih terasa berisiko.
@@ -137,6 +143,12 @@ Fonnte WhatsApp (sudah dites dan siap pakai):
 Mobile-oriented Go, SQLite (WAL), and encrypted JSON vault web app for boarding house (kosan) room monitoring and monthly rent collection. It runs under 50 MB RAM on a 1 GB Ubuntu VPS and stores no plain tenant phone numbers in SQLite or logs.
 
 You can run this project as-is after setting your keys, or modify the codebase to fit your own business. Hopefully it helps other boarding house owners manage daily payments more easily.
+
+### Video tutorial
+
+https://github.com/muawaw/kos/raw/main/docs/kosan-tutorial.mp4
+
+If the inline player does not load, open [docs/kosan-tutorial.mp4](docs/kosan-tutorial.mp4) directly.
 
 ### Security and data privacy
 
