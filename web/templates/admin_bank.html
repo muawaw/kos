@@ -45,6 +45,16 @@
         {{if not .IsActive}}
         <button type="button" class="btn btn--primary" data-activate-bank="{{.ID}}">Jadikan Aktif</button>
         {{end}}
+        <button
+          type="button"
+          class="btn btn--secondary"
+          data-open-edit-bank="{{.ID}}"
+          data-bank-name="{{.BankName}}"
+          data-bank-holder="{{.AccountHolder}}"
+          data-bank-masked="{{.AccountMasked}}"
+        >
+          Edit
+        </button>
         <button type="button" class="btn btn--danger" data-delete-bank="{{.ID}}" data-bank-label="{{.BankName}} ({{.AccountMasked}})">Hapus</button>
       </div>
     </div>
@@ -80,9 +90,47 @@
   </form>
 </dialog>
 
+<dialog id="dialog-edit-bank" class="sheet" aria-labelledby="edit-bank-title">
+  <h2 id="edit-bank-title">Edit Rekening Bank</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <form id="form-edit-bank">
+    <input type="hidden" id="edit-bank-id">
+    <div class="field">
+      <label for="edit-bank-name">Nama Bank</label>
+      <input id="edit-bank-name" name="bank_name" type="text" required>
+    </div>
+    <div class="field">
+      <label for="edit-bank-number">Nomor Rekening Baru (Opsional)</label>
+      <input id="edit-bank-number" name="account_number" type="text" inputmode="numeric" autocomplete="off" placeholder="Kosongkan jika nomor rekening tetap">
+      <p class="helper" id="edit-bank-masked-helper">Rekening tersimpan saat ini akan dipertahankan bila dikosongkan.</p>
+    </div>
+    <div class="field">
+      <label for="edit-bank-holder">Nama Pemilik Rekening (Atas Nama)</label>
+      <input id="edit-bank-holder" name="account_holder" type="text" required>
+    </div>
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--primary">Simpan Perubahan</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dialog-delete-bank" class="sheet" aria-labelledby="delete-bank-title">
+  <h2 id="delete-bank-title">Hapus Rekening Bank</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <p id="delete-bank-text"></p>
+  <form id="form-delete-bank">
+    <input type="hidden" id="delete-bank-id">
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--danger">Ya, Hapus</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="admin-menu-drawer" class="drawer" aria-label="Menu navigasi admin">
   <div class="drawer__head">
-    <strong>Menu Super Admin</strong>
+    <strong>Menu Admin</strong>
     <button type="button" class="btn btn--secondary btn--sm" data-close-dialog>Tutup</button>
   </div>
   <nav class="drawer__nav">
@@ -91,7 +139,7 @@
     <a class="drawer__link" href="/atur/print-qr">Stiker QR Pintu</a>
     <a class="drawer__link drawer__link--active" href="/atur/bank" aria-current="page">Rekening Bank Transfer</a>
     <a class="drawer__link" href="/atur/users">Pengguna &amp; Role</a>
-    <a class="drawer__link" href="/" target="_blank" rel="noopener">Home (Tampilan Publik) &#8599;</a>
+    <a class="drawer__link" href="/">Status Kamar (Beranda)</a>
     <form method="POST" action="/atur/logout" style="margin:8px 0 0;">
       <button type="submit" class="btn btn--danger btn--full">Keluar</button>
     </form>

@@ -42,7 +42,7 @@ func (s *Store) CreatePaymentProof(invoiceID, placeSlug, roomNumber, method, fil
 	res, err := s.DB.Exec(`
 		INSERT INTO payment_proofs (invoice_id, place_slug, room_number, method, file_path, status, expires_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, invoiceID, normalizePlace(placeSlug), roomNumber, method, filePath, status, expiresAt.UTC())
+	`, invoiceID, s.resolvePlace(placeSlug), roomNumber, method, filePath, status, expiresAt.UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -216,4 +216,28 @@ func (s *Store) MarkProofMediaDeleted(id int64, now time.Time) error {
 		WHERE id = ?
 	`, now.UTC(), id)
 	return err
+}
+
+func (s *Store) DeletePaymentProof(id int64) (string, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var filePath string
+	err = tx.QueryRow(`SELECT file_path FROM payment_proofs WHERE id = ?`, id).Scan(&filePath)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", errors.New("bukti pembayaran tidak ditemukan")
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(`DELETE FROM payment_proofs WHERE id = ?`, id); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return filePath, nil
 }

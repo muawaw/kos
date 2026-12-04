@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/muawaw/kos/internal/db"
 	"github.com/muawaw/kos/web"
 )
 
@@ -23,8 +22,10 @@ type Route struct {
 func (s *Server) RouteTable() []Route {
 	return []Route{
 		// Public & Tenant Pages (multi-place hierarchy: /{place}/bayar/{room})
-		{Method: "GET", Path: "/{$}", Access: "public", Page: "index.html", Handler: s.handleIndex},
-		{Method: "GET", Path: "/bayar", Access: "redirect -> /tempat-1/bayar", Page: "redirect", Handler: s.handleLegacyBayarRedirect},
+		{Method: "GET", Path: "/{$}", Access: "auth (login if anonymous)", Page: "admin_login | index", Handler: s.handleIndex},
+		{Method: "GET", Path: "/login", Access: "public (redirects if auth)", Page: "admin_login.html", Handler: s.handleLoginPage},
+		{Method: "POST", Path: "/login", Access: "public (auto-routes to home)", Page: "action", Handler: s.handleAdminLogin},
+		{Method: "GET", Path: "/bayar", Access: "redirect -> /{first-place}/bayar", Page: "redirect", Handler: s.handleLegacyBayarRedirect},
 		{Method: "GET", Path: "/{place}/bayar", Access: "public (QR door entry)", Page: "bayar.html", Handler: s.handleBayarPage},
 		{Method: "GET", Path: "/{place}/bayar/{room}", Access: "public (room QR pre-select)", Page: "bayar.html", Handler: s.handleBayarPage},
 
@@ -36,35 +37,46 @@ func (s *Server) RouteTable() []Route {
 		{Method: "POST", Path: "/api/webhook/gateway", Access: "gateway signature", Page: "api", Handler: s.handleWebhook},
 
 		// Admin Auth & Dashboard Pages
-		{Method: "GET", Path: "/atur", Access: "auth:dashboard.view (super picks place first)", Page: "admin_login | admin_places | admin_dashboard", Handler: s.handleAdminPage},
-		{Method: "GET", Path: "/atur/login", Access: "redirect -> /atur", Page: "redirect", Handler: func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, "/atur", http.StatusSeeOther)
+		{Method: "GET", Path: "/atur", Access: "auth:dashboard.view (redirect -> / if anon)", Page: "admin_places | admin_dashboard", Handler: s.handleAdminPage},
+		{Method: "GET", Path: "/atur/login", Access: "redirect -> /", Page: "redirect", Handler: func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
 		}},
 		{Method: "POST", Path: "/atur/login", Access: "public (auto-routes to home)", Page: "action", Handler: s.handleAdminLogin},
 		{Method: "POST", Path: "/atur/logout", Access: "auth", Page: "action", Handler: s.handleAdminLogout},
 		{Method: "GET", Path: "/atur/print-qr", Access: "auth:qr.print", Page: "print_qr.html", Handler: s.handlePrintQR},
 		{Method: "GET", Path: "/atur/verifikasi", Access: "auth:payment.verify", Page: "admin_verifikasi.html", Handler: s.handleAdminVerifikasiPage},
 		{Method: "GET", Path: "/atur/proofs/{id}/image", Access: "auth:payment.verify", Page: "media", Handler: s.handleProofImage},
-		{Method: "GET", Path: "/atur/bank", Access: "super_admin", Page: "admin_bank.html", Handler: s.handleAdminBankPage},
-		{Method: "GET", Path: "/atur/users", Access: "super_admin", Page: "admin_users.html", Handler: s.handleAdminUsersPage},
+		{Method: "GET", Path: "/atur/bank", Access: "auth:bank.manage", Page: "admin_bank.html", Handler: s.handleAdminBankPage},
+		{Method: "GET", Path: "/atur/users", Access: "auth:user.manage|role.manage", Page: "admin_users.html", Handler: s.handleAdminUsersPage},
 
 		// Admin Mutation APIs
 		{Method: "POST", Path: "/api/atur/assign", Access: "auth:room.manage", Page: "api", Handler: s.handleAdminAssign},
+		{Method: "POST", Path: "/api/atur/tenant/update", Access: "auth:room.manage", Page: "api", Handler: s.handleAdminUpdateTenant},
 		{Method: "POST", Path: "/api/atur/vacate", Access: "auth:room.manage", Page: "api", Handler: s.handleAdminVacate},
 		{Method: "POST", Path: "/api/atur/price", Access: "auth:price.manage", Page: "api", Handler: s.handleAdminPrice},
-		{Method: "POST", Path: "/api/atur/places", Access: "super_admin", Page: "api", Handler: s.handleAdminCreatePlace},
-		{Method: "POST", Path: "/api/atur/places/update", Access: "super_admin", Page: "api", Handler: s.handleAdminUpdatePlace},
-		{Method: "POST", Path: "/api/atur/rooms", Access: "super_admin", Page: "api", Handler: s.handleAdminCreateRoom},
-		{Method: "POST", Path: "/api/atur/rooms/delete", Access: "super_admin", Page: "api", Handler: s.handleAdminDeleteRoom},
-		{Method: "POST", Path: "/api/atur/bank", Access: "super_admin", Page: "api", Handler: s.handleAdminCreateBank},
-		{Method: "POST", Path: "/api/atur/bank/activate", Access: "super_admin", Page: "api", Handler: s.handleAdminActivateBank},
-		{Method: "POST", Path: "/api/atur/bank/delete", Access: "super_admin", Page: "api", Handler: s.handleAdminDeleteBank},
+		{Method: "POST", Path: "/api/atur/places", Access: "auth:place.manage", Page: "api", Handler: s.handleAdminCreatePlace},
+		{Method: "POST", Path: "/api/atur/places/update", Access: "auth:place.manage", Page: "api", Handler: s.handleAdminUpdatePlace},
+		{Method: "POST", Path: "/api/atur/places/delete", Access: "auth:place.manage", Page: "api", Handler: s.handleAdminDeletePlace},
+		{Method: "POST", Path: "/api/atur/rooms", Access: "auth:room.manage", Page: "api", Handler: s.handleAdminCreateRoom},
+		{Method: "POST", Path: "/api/atur/rooms/update", Access: "auth:room.manage", Page: "api", Handler: s.handleAdminUpdateRoom},
+		{Method: "POST", Path: "/api/atur/rooms/delete", Access: "auth:room.manage", Page: "api", Handler: s.handleAdminDeleteRoom},
+		{Method: "POST", Path: "/api/atur/bank", Access: "auth:bank.manage", Page: "api", Handler: s.handleAdminCreateBank},
+		{Method: "POST", Path: "/api/atur/bank/update", Access: "auth:bank.manage", Page: "api", Handler: s.handleAdminUpdateBank},
+		{Method: "POST", Path: "/api/atur/bank/activate", Access: "auth:bank.manage", Page: "api", Handler: s.handleAdminActivateBank},
+		{Method: "POST", Path: "/api/atur/bank/delete", Access: "auth:bank.manage", Page: "api", Handler: s.handleAdminDeleteBank},
+		{Method: "POST", Path: "/api/atur/invoice/status", Access: "auth:payment.verify", Page: "api", Handler: s.handleAdminInvoiceStatus},
 		{Method: "POST", Path: "/api/atur/proofs/approve", Access: "auth:payment.verify", Page: "api", Handler: s.handleApproveProof},
 		{Method: "POST", Path: "/api/atur/proofs/reject", Access: "auth:payment.verify", Page: "api", Handler: s.handleRejectProof},
-		{Method: "POST", Path: "/api/atur/me/password", Access: "super_admin", Page: "api", Handler: s.handleSuperAdminOwnPassword},
-		{Method: "POST", Path: "/api/atur/users", Access: "super_admin", Page: "api", Handler: s.handleAdminCreateUser},
-		{Method: "POST", Path: "/api/atur/users/update", Access: "super_admin", Page: "api", Handler: s.handleAdminUpdateUser},
-		{Method: "POST", Path: "/api/atur/users/delete", Access: "super_admin", Page: "api", Handler: s.handleAdminDeleteUser},
+		{Method: "POST", Path: "/api/atur/proofs/delete", Access: "auth:payment.verify", Page: "api", Handler: s.handleDeleteProof},
+		{Method: "POST", Path: "/api/atur/password", Access: "auth", Page: "api", Handler: s.handleChangeOwnPassword},
+		{Method: "POST", Path: "/api/atur/me/password", Access: "auth", Page: "api", Handler: s.handleChangeOwnPassword},
+		{Method: "POST", Path: "/api/atur/users", Access: "auth:user.manage", Page: "api", Handler: s.handleAdminCreateUser},
+		{Method: "POST", Path: "/api/atur/users/update", Access: "auth:user.manage", Page: "api", Handler: s.handleAdminUpdateUser},
+		{Method: "POST", Path: "/api/atur/users/delete", Access: "auth:user.manage", Page: "api", Handler: s.handleAdminDeleteUser},
+		{Method: "GET", Path: "/api/atur/roles", Access: "auth:user.manage|role.manage", Page: "api", Handler: s.handleListRoles},
+		{Method: "POST", Path: "/api/atur/roles", Access: "auth:role.manage", Page: "api", Handler: s.handleCreateRole},
+		{Method: "POST", Path: "/api/atur/roles/update", Access: "auth:role.manage", Page: "api", Handler: s.handleUpdateRole},
+		{Method: "POST", Path: "/api/atur/roles/delete", Access: "super_admin", Page: "api", Handler: s.handleDeleteRole},
 
 		// PWA Assets
 		{Method: "GET", Path: "/manifest.json", Access: "public", Page: "static", Handler: s.handleEmbeddedFile("static/manifest.json", "application/manifest+json")},
@@ -90,14 +102,18 @@ func (s *Server) Routes() http.Handler {
 		}
 		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/bayar/") {
 			room := strings.TrimPrefix(r.URL.Path, "/bayar/")
-			http.Redirect(w, r, "/"+db.DefaultPlaceSlug+"/bayar/"+room, http.StatusFound)
+			http.Redirect(w, r, "/"+s.firstPlaceSlug()+"/bayar/"+room, http.StatusFound)
 			return
 		}
-		// Sliding 30-min inactivity auto-logout: refresh valid sessions on activity, clear stale cookies.
+		// Sliding 30-min inactivity auto-logout with 12h absolute hard cap.
 		if r.URL.Path != "/atur/logout" {
 			if _, err := r.Cookie(sessionCookieName); err == nil {
-				if uname, ok := s.authenticatedAdmin(r); ok {
-					s.setSessionCookie(w, s.signSession(uname, time.Now().Add(sessionIdleTTL)))
+				if uname, absExp, ok := s.parseSession(r); ok {
+					nextIdle := time.Now().Add(sessionIdleTTL)
+					if nextIdle.After(absExp) {
+						nextIdle = absExp
+					}
+					s.setSessionCookie(w, s.signSessionWithCap(uname, nextIdle, absExp))
 				} else {
 					s.clearSessionCookie(w)
 				}

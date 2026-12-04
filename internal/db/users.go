@@ -9,12 +9,20 @@ import (
 )
 
 const (
-	RoleSuperAdmin    = "super_admin"
+	RoleSuperAdmin = "super_admin"
+	RoleAdminUser  = "admin_user"
+	RolePIC        = "pic"
+	RoleNormalUser = "normal_user"
+
 	PermDashboardView = "dashboard.view"
 	PermRoomManage    = "room.manage"
 	PermPriceManage   = "price.manage"
 	PermQRPrint       = "qr.print"
 	PermPaymentVerify = "payment.verify"
+	PermPlaceManage   = "place.manage"
+	PermBankManage    = "bank.manage"
+	PermUserManage    = "user.manage"
+	PermRoleManage    = "role.manage"
 
 	ViewKamar      = "kamar"
 	ViewVerifikasi = "verifikasi"
@@ -27,6 +35,10 @@ var AllPermissions = []string{
 	PermPriceManage,
 	PermQRPrint,
 	PermPaymentVerify,
+	PermPlaceManage,
+	PermBankManage,
+	PermUserManage,
+	PermRoleManage,
 }
 
 type User struct {
@@ -34,8 +46,10 @@ type User struct {
 	Username     string
 	PasswordHash string
 	Role         string
+	RoleName     string
+	RoleTier     int
 	Permissions  []string
-	PlaceSlug    string // "" for super_admin (all places), or assigned place slug for staff
+	PlaceSlug    string // "" for all places, or assigned place slug for scoped staff
 	DefaultView  string // "kamar" | "verifikasi" | "status"
 	IsActive     bool
 	CreatedAt    time.Time
@@ -63,6 +77,16 @@ func (u *User) CanAccessPlace(placeSlug string) bool {
 		return true
 	}
 	return u.PlaceSlug == placeSlug
+}
+
+func (u *User) CanManageTier(targetTier int) bool {
+	if u == nil || !u.IsActive {
+		return false
+	}
+	if u.IsSuperAdmin() {
+		return targetTier < 100
+	}
+	return u.RoleTier > targetTier
 }
 
 func NormalizeDefaultView(v string) string {
@@ -107,15 +131,42 @@ func (s *Store) CountUsers() (int, error) {
 	return n, err
 }
 
+func applyResolvedRole(u *User, userPerms string, roleName sql.NullString, roleTier sql.NullInt64, rolePerms sql.NullString) {
+	if u.Role == RoleSuperAdmin {
+		u.RoleTier = 100
+		if roleName.Valid && roleName.String != "" {
+			u.RoleName = roleName.String
+		} else {
+			u.RoleName = "Super Admin"
+		}
+		u.Permissions = slices.Clone(AllPermissions)
+		return
+	}
+	if roleTier.Valid {
+		u.RoleTier = int(roleTier.Int64)
+		u.RoleName = roleName.String
+		u.Permissions = splitPermissions(rolePerms.String)
+		return
+	}
+	u.RoleTier = 0
+	u.RoleName = u.Role
+	u.Permissions = splitPermissions(userPerms)
+}
+
 func (s *Store) GetUserByUsername(username string) (*User, error) {
 	var u User
-	var perms string
+	var userPerms string
+	var roleName, rolePerms sql.NullString
+	var roleTier sql.NullInt64
 	err := s.DB.QueryRow(`
-		SELECT id, username, password_hash, role, permissions, place_slug, default_view, is_active, created_at
-		FROM users
-		WHERE username = ?
+		SELECT u.id, u.username, u.password_hash, u.role, u.permissions, u.place_slug, u.default_view, u.is_active, u.created_at,
+		       r.name, r.tier, r.permissions
+		FROM users u
+		LEFT JOIN roles r ON r.slug = u.role
+		WHERE u.username = ?
 	`, strings.TrimSpace(username)).Scan(
-		&u.ID, &u.Username, &u.PasswordHash, &u.Role, &perms, &u.PlaceSlug, &u.DefaultView, &u.IsActive, &u.CreatedAt,
+		&u.ID, &u.Username, &u.PasswordHash, &u.Role, &userPerms, &u.PlaceSlug, &u.DefaultView, &u.IsActive, &u.CreatedAt,
+		&roleName, &roleTier, &rolePerms,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -123,20 +174,25 @@ func (s *Store) GetUserByUsername(username string) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
-	u.Permissions = splitPermissions(perms)
+	applyResolvedRole(&u, userPerms, roleName, roleTier, rolePerms)
 	u.DefaultView = NormalizeDefaultView(u.DefaultView)
 	return &u, nil
 }
 
 func (s *Store) GetUserByID(id int64) (*User, error) {
 	var u User
-	var perms string
+	var userPerms string
+	var roleName, rolePerms sql.NullString
+	var roleTier sql.NullInt64
 	err := s.DB.QueryRow(`
-		SELECT id, username, password_hash, role, permissions, place_slug, default_view, is_active, created_at
-		FROM users
-		WHERE id = ?
+		SELECT u.id, u.username, u.password_hash, u.role, u.permissions, u.place_slug, u.default_view, u.is_active, u.created_at,
+		       r.name, r.tier, r.permissions
+		FROM users u
+		LEFT JOIN roles r ON r.slug = u.role
+		WHERE u.id = ?
 	`, id).Scan(
-		&u.ID, &u.Username, &u.PasswordHash, &u.Role, &perms, &u.PlaceSlug, &u.DefaultView, &u.IsActive, &u.CreatedAt,
+		&u.ID, &u.Username, &u.PasswordHash, &u.Role, &userPerms, &u.PlaceSlug, &u.DefaultView, &u.IsActive, &u.CreatedAt,
+		&roleName, &roleTier, &rolePerms,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -144,16 +200,18 @@ func (s *Store) GetUserByID(id int64) (*User, error) {
 	if err != nil {
 		return nil, err
 	}
-	u.Permissions = splitPermissions(perms)
+	applyResolvedRole(&u, userPerms, roleName, roleTier, rolePerms)
 	u.DefaultView = NormalizeDefaultView(u.DefaultView)
 	return &u, nil
 }
 
 func (s *Store) ListUsers() ([]User, error) {
 	rows, err := s.DB.Query(`
-		SELECT id, username, password_hash, role, permissions, place_slug, default_view, is_active, created_at
-		FROM users
-		ORDER BY CASE role WHEN 'super_admin' THEN 0 ELSE 1 END, id ASC
+		SELECT u.id, u.username, u.password_hash, u.role, u.permissions, u.place_slug, u.default_view, u.is_active, u.created_at,
+		       r.name, r.tier, r.permissions
+		FROM users u
+		LEFT JOIN roles r ON r.slug = u.role
+		ORDER BY COALESCE(r.tier, 0) DESC, u.id ASC
 	`)
 	if err != nil {
 		return nil, err
@@ -163,11 +221,16 @@ func (s *Store) ListUsers() ([]User, error) {
 	var out []User
 	for rows.Next() {
 		var u User
-		var perms string
-		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &perms, &u.PlaceSlug, &u.DefaultView, &u.IsActive, &u.CreatedAt); err != nil {
+		var userPerms string
+		var roleName, rolePerms sql.NullString
+		var roleTier sql.NullInt64
+		if err := rows.Scan(
+			&u.ID, &u.Username, &u.PasswordHash, &u.Role, &userPerms, &u.PlaceSlug, &u.DefaultView, &u.IsActive, &u.CreatedAt,
+			&roleName, &roleTier, &rolePerms,
+		); err != nil {
 			return nil, err
 		}
-		u.Permissions = splitPermissions(perms)
+		applyResolvedRole(&u, userPerms, roleName, roleTier, rolePerms)
 		u.DefaultView = NormalizeDefaultView(u.DefaultView)
 		out = append(out, u)
 	}
@@ -181,14 +244,24 @@ func (s *Store) CreateUser(username, passwordHash, role string, perms []string, 
 		return nil, errors.New("username tidak boleh kosong")
 	}
 	if role == "" {
-		role = "pic"
+		role = RolePIC
+	}
+	r, err := s.GetRole(role)
+	if err != nil {
+		return nil, err
+	}
+	if r == nil {
+		return nil, errors.New("role tidak ditemukan")
 	}
 	permStr := joinPermissions(perms)
+	if permStr == "" {
+		permStr = joinPermissions(r.Permissions)
+	}
 	if role == RoleSuperAdmin {
 		permStr = strings.Join(AllPermissions, ",")
 		placeSlug = ""
 	} else {
-		placeSlug = normalizePlace(placeSlug)
+		placeSlug = strings.TrimSpace(placeSlug)
 	}
 	res, err := s.DB.Exec(`
 		INSERT INTO users (username, password_hash, role, permissions, place_slug, default_view, is_active)
@@ -205,7 +278,7 @@ func (s *Store) UpsertUser(username, passwordHash, role string, perms []string) 
 	username = strings.TrimSpace(username)
 	role = strings.TrimSpace(role)
 	permStr := joinPermissions(perms)
-	placeSlug := DefaultPlaceSlug
+	placeSlug := s.resolvePlace("")
 	if role == RoleSuperAdmin {
 		permStr = strings.Join(AllPermissions, ",")
 		placeSlug = ""
@@ -227,21 +300,43 @@ func (s *Store) UpdateUserAccess(id int64, role string, perms []string, placeSlu
 	if role == "" || role == RoleSuperAdmin {
 		return errors.New("role tidak valid untuk pengguna non-super")
 	}
+	r, err := s.GetRole(role)
+	if err != nil {
+		return err
+	}
+	if r == nil || r.Tier >= 100 {
+		return errors.New("role tidak valid")
+	}
 	permStr := joinPermissions(perms)
-	placeSlug = normalizePlace(placeSlug)
+	if permStr == "" {
+		permStr = joinPermissions(r.Permissions)
+	}
+	placeSlug = strings.TrimSpace(placeSlug)
 	dv := NormalizeDefaultView(defaultView)
 	if newPasswordHash != "" {
-		_, err := s.DB.Exec(`
+		res, err := s.DB.Exec(`
 			UPDATE users SET role = ?, permissions = ?, place_slug = ?, default_view = ?, is_active = ?, password_hash = ?
 			WHERE id = ? AND role != ?
 		`, role, permStr, placeSlug, dv, isActive, newPasswordHash, id, RoleSuperAdmin)
-		return err
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return errors.New("pengguna tidak ditemukan atau tidak dapat diubah")
+		}
+		return nil
 	}
-	_, err := s.DB.Exec(`
+	res, err := s.DB.Exec(`
 		UPDATE users SET role = ?, permissions = ?, place_slug = ?, default_view = ?, is_active = ?
 		WHERE id = ? AND role != ?
 	`, role, permStr, placeSlug, dv, isActive, id, RoleSuperAdmin)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("pengguna tidak ditemukan atau tidak dapat diubah")
+	}
+	return nil
 }
 
 func (s *Store) UpdateUserPassword(id int64, newPasswordHash string) error {

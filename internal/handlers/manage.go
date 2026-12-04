@@ -117,11 +117,11 @@ func (s *Server) handleTenantBankInfo(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAdminBankPage(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.authenticatedUser(r)
 	if !ok {
-		http.Redirect(w, r, "/atur", http.StatusSeeOther)
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	if !u.IsSuperAdmin() {
-		http.Error(w, "Akses ditolak: hanya Super Admin yang bisa mengatur rekening bank.", http.StatusForbidden)
+	if !u.IsSuperAdmin() && !u.HasPermission(db.PermBankManage) {
+		http.Error(w, "Akses ditolak: akun ini tidak punya izin mengatur rekening bank.", http.StatusForbidden)
 		return
 	}
 	banks, err := s.db.ListBankAccounts()
@@ -131,6 +131,7 @@ func (s *Server) handleAdminBankPage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, http.StatusOK, "admin_bank.html", map[string]any{
 		"Title":       "Rekening Bank Transfer",
+		"User":        u,
 		"CurrentUser": u,
 		"Banks":       banks,
 	})
@@ -142,8 +143,8 @@ func (s *Server) handleAdminCreateBank(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
 		return
 	}
-	if !u.IsSuperAdmin() {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Hanya Super Admin yang bisa menambah rekening bank."})
+	if !u.IsSuperAdmin() && !u.HasPermission(db.PermBankManage) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akun ini tidak punya izin menambah rekening bank."})
 		return
 	}
 	var req struct {
@@ -169,14 +170,51 @@ func (s *Server) handleAdminCreateBank(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]string{"ok": "true"})
 }
 
+func (s *Server) handleAdminUpdateBank(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.authenticatedUser(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
+		return
+	}
+	if !u.IsSuperAdmin() && !u.HasPermission(db.PermBankManage) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akun ini tidak punya izin mengubah rekening bank."})
+		return
+	}
+	var req struct {
+		ID            int64  `json:"id"`
+		BankName      string `json:"bank_name"`
+		AccountNumber string `json:"account_number"`
+		AccountHolder string `json:"account_holder"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
+		return
+	}
+	var enc, masked string
+	if acct := strings.TrimSpace(req.AccountNumber); acct != "" {
+		var err error
+		enc, err = s.vault.EncryptBankAccount(acct)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		masked = vault.MaskAccountNumber(acct)
+	}
+	if err := s.db.UpdateBankAccount(req.ID, req.BankName, enc, masked, req.AccountHolder); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
+}
+
 func (s *Server) handleAdminActivateBank(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.authenticatedUser(r)
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
 		return
 	}
-	if !u.IsSuperAdmin() {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Hanya Super Admin yang bisa mengaktifkan rekening."})
+	if !u.IsSuperAdmin() && !u.HasPermission(db.PermBankManage) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akun ini tidak punya izin mengaktifkan rekening."})
 		return
 	}
 	var req struct {
@@ -199,8 +237,8 @@ func (s *Server) handleAdminDeleteBank(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
 		return
 	}
-	if !u.IsSuperAdmin() {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Hanya Super Admin yang bisa menghapus rekening."})
+	if !u.IsSuperAdmin() && !u.HasPermission(db.PermBankManage) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akun ini tidak punya izin menghapus rekening."})
 		return
 	}
 	var req struct {
@@ -217,15 +255,15 @@ func (s *Server) handleAdminDeleteBank(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
 }
 
-// Super Admin Places & Rooms CRUD
+// Places, Rooms & Invoice CRUD
 func (s *Server) handleAdminCreatePlace(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.authenticatedUser(r)
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
 		return
 	}
-	if !u.IsSuperAdmin() {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Hanya Super Admin yang bisa menambah lokasi kos."})
+	if !u.IsSuperAdmin() && !u.HasPermission(db.PermPlaceManage) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akun ini tidak punya izin menambah lokasi kos."})
 		return
 	}
 	var req struct {
@@ -249,22 +287,64 @@ func (s *Server) handleAdminUpdatePlace(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
 		return
 	}
-	if !u.IsSuperAdmin() {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Hanya Super Admin yang bisa mengubah lokasi kos."})
+	if !u.IsSuperAdmin() && !u.HasPermission(db.PermPlaceManage) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akun ini tidak punya izin mengubah lokasi kos."})
 		return
 	}
 	var req struct {
-		Slug string `json:"slug"`
-		Name string `json:"name"`
+		OldSlug string `json:"old_slug"`
+		NewSlug string `json:"new_slug"`
+		Slug    string `json:"slug"`
+		Name    string `json:"name"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
 		return
 	}
-	if err := s.db.UpdatePlace(req.Slug, req.Name); err != nil {
+	oldSlug := strings.TrimSpace(req.OldSlug)
+	if oldSlug == "" {
+		oldSlug = strings.TrimSpace(req.Slug)
+	}
+	newSlug := strings.ToLower(strings.TrimSpace(req.NewSlug))
+	if newSlug == "" {
+		newSlug = oldSlug
+	}
+	if err := s.db.UpdatePlace(oldSlug, newSlug, req.Name); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	if oldSlug != newSlug {
+		if err := s.vault.RenamePlace(oldSlug, newSlug); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Lokasi diubah, tapi gagal migrasi vault: " + err.Error()})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"ok": "true", "slug": newSlug})
+}
+
+func (s *Server) handleAdminDeletePlace(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.authenticatedUser(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
+		return
+	}
+	if !u.IsSuperAdmin() && !u.HasPermission(db.PermPlaceManage) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akun ini tidak punya izin menghapus lokasi kos."})
+		return
+	}
+	var req struct {
+		Slug string `json:"slug"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
+		return
+	}
+	slug := strings.TrimSpace(req.Slug)
+	if err := s.db.DeletePlace(slug); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	_ = s.vault.DeletePlace(slug)
 	writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
 }
 
@@ -274,8 +354,8 @@ func (s *Server) handleAdminCreateRoom(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
 		return
 	}
-	if !u.IsSuperAdmin() {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Hanya Super Admin yang bisa menambah kamar."})
+	if !u.IsSuperAdmin() && !u.HasPermission(db.PermRoomManage) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akun ini tidak punya izin menambah kamar."})
 		return
 	}
 	var req struct {
@@ -289,11 +369,70 @@ func (s *Server) handleAdminCreateRoom(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
 		return
 	}
-	if err := s.db.CreateRoom(req.PlaceSlug, req.RoomNumber, req.Floor, req.MonthlyPrice, req.DueDay); err != nil {
+	placeSlug := strings.TrimSpace(req.PlaceSlug)
+	if placeSlug == "" {
+		placeSlug = s.firstPlaceSlug()
+	}
+	if !u.CanAccessPlace(placeSlug) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Tidak punya akses ke lokasi kos ini."})
+		return
+	}
+	if err := s.db.CreateRoom(placeSlug, req.RoomNumber, req.Floor, req.MonthlyPrice, req.DueDay); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Gagal menambah kamar (nomor kamar mungkin sudah ada)."})
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]string{"ok": "true"})
+}
+
+func (s *Server) handleAdminUpdateRoom(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.authenticatedUser(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
+		return
+	}
+	if !u.IsSuperAdmin() && !u.HasPermission(db.PermRoomManage) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akun ini tidak punya izin mengubah kamar."})
+		return
+	}
+	var req struct {
+		PlaceSlug     string `json:"place_slug"`
+		OldRoomNumber string `json:"old_room_number"`
+		RoomNumber    string `json:"room_number"`
+		Floor         int    `json:"floor"`
+		MonthlyPrice  int    `json:"monthly_price"`
+		DueDay        int    `json:"due_day"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
+		return
+	}
+	placeSlug := strings.TrimSpace(req.PlaceSlug)
+	if placeSlug == "" {
+		placeSlug = s.firstPlaceSlug()
+	}
+	if !u.CanAccessPlace(placeSlug) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Tidak punya akses ke lokasi kos ini."})
+		return
+	}
+	oldRoom := strings.TrimSpace(req.OldRoomNumber)
+	newRoom := strings.TrimSpace(req.RoomNumber)
+	if oldRoom == "" {
+		oldRoom = newRoom
+	}
+	if newRoom == "" {
+		newRoom = oldRoom
+	}
+	if err := s.db.UpdateRoom(placeSlug, oldRoom, newRoom, req.Floor, req.MonthlyPrice, req.DueDay); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if oldRoom != newRoom {
+		if err := s.vault.RenameRoom(placeSlug, oldRoom, newRoom); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Kamar diubah, tapi gagal migrasi vault: " + err.Error()})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
 }
 
 func (s *Server) handleAdminDeleteRoom(w http.ResponseWriter, r *http.Request) {
@@ -302,8 +441,8 @@ func (s *Server) handleAdminDeleteRoom(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
 		return
 	}
-	if !u.IsSuperAdmin() {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Hanya Super Admin yang bisa menghapus kamar."})
+	if !u.IsSuperAdmin() && !u.HasPermission(db.PermRoomManage) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akun ini tidak punya izin menghapus kamar."})
 		return
 	}
 	var req struct {
@@ -314,11 +453,53 @@ func (s *Server) handleAdminDeleteRoom(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
 		return
 	}
-	if err := s.db.DeleteVacantRoom(req.PlaceSlug, req.RoomNumber); err != nil {
+	placeSlug := strings.TrimSpace(req.PlaceSlug)
+	if placeSlug == "" {
+		placeSlug = s.firstPlaceSlug()
+	}
+	if !u.CanAccessPlace(placeSlug) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Tidak punya akses ke lokasi kos ini."})
+		return
+	}
+	if err := s.db.DeleteRoom(placeSlug, req.RoomNumber); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	_ = s.vault.VacateTenant(req.PlaceSlug, req.RoomNumber)
+	_ = s.vault.VacateTenant(placeSlug, req.RoomNumber)
+	writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
+}
+
+func (s *Server) handleAdminInvoiceStatus(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.authenticatedUser(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
+		return
+	}
+	if !u.IsSuperAdmin() && !u.HasPermission(db.PermPaymentVerify) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akun ini tidak punya izin mengubah status pembayaran."})
+		return
+	}
+	var req struct {
+		PlaceSlug  string `json:"place_slug"`
+		RoomNumber string `json:"room_number"`
+		Status     string `json:"status"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
+		return
+	}
+	placeSlug := strings.TrimSpace(req.PlaceSlug)
+	if placeSlug == "" {
+		placeSlug = s.firstPlaceSlug()
+	}
+	if !u.CanAccessPlace(placeSlug) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Tidak punya akses ke lokasi kos ini."})
+		return
+	}
+	if err := s.db.SetRoomInvoiceStatus(placeSlug, req.RoomNumber, s.now().Format("2006-01"), req.Status); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
 }
 

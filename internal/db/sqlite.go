@@ -100,6 +100,17 @@ CREATE TABLE IF NOT EXISTS bank_accounts (
     is_active BOOLEAN NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS roles (
+    slug TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    tier INTEGER NOT NULL,
+    permissions TEXT NOT NULL DEFAULT '',
+    is_system INTEGER NOT NULL DEFAULT 0,
+    is_editable INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 `
 
 type Place struct {
@@ -140,9 +151,10 @@ type Invoice struct {
 
 type RoomStatus struct {
 	Room
-	InvoiceStatus string // "PAID", "UNPAID", or "" when vacant
-	PaidAt        *time.Time
-	InvoiceID     string
+	InvoiceStatus     string // "PAID", "UNPAID", or "" when vacant
+	PaidAt            *time.Time
+	InvoiceID         string
+	PendingProofCount int
 }
 
 type Store struct {
@@ -199,6 +211,9 @@ func (s *Store) hasColumn(table, col string) (bool, error) {
 // migrateSchema upgrades legacy single-place databases safely in place.
 func (s *Store) migrateSchema() error {
 	if err := s.SeedDefaultPlaces(); err != nil {
+		return err
+	}
+	if err := s.SeedDefaultRoles(); err != nil {
 		return err
 	}
 	if hasOrderID, err := s.hasColumn("invoices", "gateway_order_id"); err == nil && !hasOrderID {
@@ -363,6 +378,38 @@ func (s *Store) GetPlace(slug string) (*Place, error) {
 	return &p, nil
 }
 
+func (s *Store) FirstPlaceSlug() (string, error) {
+	var slug string
+	err := s.DB.QueryRow(`SELECT slug FROM places ORDER BY slug ASC LIMIT 1`).Scan(&slug)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return slug, err
+}
+
+func (s *Store) resolvePlace(placeSlug string) string {
+	p := strings.TrimSpace(placeSlug)
+	if p != "" {
+		return p
+	}
+	if first, err := s.FirstPlaceSlug(); err == nil && first != "" {
+		return first
+	}
+	return DefaultPlaceSlug
+}
+
+func (s *Store) checkForeignKeys() error {
+	rows, err := s.DB.Query(`PRAGMA foreign_key_check`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	if rows.Next() {
+		return errors.New("pelanggaran integritas relasi database (foreign key check gagal)")
+	}
+	return rows.Err()
+}
+
 func normalizePlace(placeSlug string) string {
 	p := strings.TrimSpace(placeSlug)
 	if p == "" {
@@ -388,7 +435,7 @@ func (s *Store) SeedRooms(rooms []Room) error {
 	defer stmt.Close()
 
 	for _, r := range rooms {
-		if _, err := stmt.Exec(normalizePlace(r.PlaceSlug), r.RoomNumber, r.Floor, r.MonthlyPrice, r.IsOccupied, r.DueDay, r.TenantName); err != nil {
+		if _, err := stmt.Exec(s.resolvePlace(r.PlaceSlug), r.RoomNumber, r.Floor, r.MonthlyPrice, r.IsOccupied, r.DueDay, r.TenantName); err != nil {
 			return err
 		}
 	}
@@ -396,7 +443,7 @@ func (s *Store) SeedRooms(rooms []Room) error {
 }
 
 func (s *Store) ListRooms(placeSlug string) ([]Room, error) {
-	placeSlug = normalizePlace(placeSlug)
+	placeSlug = s.resolvePlace(placeSlug)
 	rows, err := s.DB.Query(`
 		SELECT place_slug, room_number, floor, monthly_price, is_occupied, due_day, tenant_name
 		FROM rooms
@@ -420,7 +467,7 @@ func (s *Store) ListRooms(placeSlug string) ([]Room, error) {
 }
 
 func (s *Store) GetRoom(placeSlug, roomNumber string) (*Room, error) {
-	placeSlug = normalizePlace(placeSlug)
+	placeSlug = s.resolvePlace(placeSlug)
 	var r Room
 	err := s.DB.QueryRow(`
 		SELECT place_slug, room_number, floor, monthly_price, is_occupied, due_day, tenant_name
@@ -437,7 +484,7 @@ func (s *Store) GetRoom(placeSlug, roomNumber string) (*Room, error) {
 }
 
 func (s *Store) ListRoomStatuses(placeSlug, period string) ([]RoomStatus, error) {
-	placeSlug = normalizePlace(placeSlug)
+	placeSlug = s.resolvePlace(placeSlug)
 	rooms, err := s.ListRooms(placeSlug)
 	if err != nil {
 		return nil, err
@@ -481,9 +528,35 @@ func (s *Store) ListRoomStatuses(placeSlug, period string) ([]RoomStatus, error)
 		return nil, err
 	}
 
+	pendingByRoom := make(map[string]int)
+	pRows, err := s.DB.Query(`
+		SELECT room_number, COUNT(*)
+		FROM payment_proofs
+		WHERE place_slug = ? AND status IN ('PENDING_MANUAL', 'PENDING_OCR')
+		GROUP BY room_number
+	`, placeSlug)
+	if err != nil {
+		return nil, err
+	}
+	defer pRows.Close()
+	for pRows.Next() {
+		var rn string
+		var cnt int
+		if err := pRows.Scan(&rn, &cnt); err != nil {
+			return nil, err
+		}
+		pendingByRoom[rn] = cnt
+	}
+	if err := pRows.Err(); err != nil {
+		return nil, err
+	}
+
 	out := make([]RoomStatus, 0, len(rooms))
 	for _, r := range rooms {
-		rs := RoomStatus{Room: r}
+		rs := RoomStatus{
+			Room:              r,
+			PendingProofCount: pendingByRoom[r.RoomNumber],
+		}
 		if r.IsOccupied {
 			if inv, ok := byRoom[r.RoomNumber]; ok {
 				rs.InvoiceID = inv.id
@@ -499,7 +572,7 @@ func (s *Store) ListRoomStatuses(placeSlug, period string) ([]RoomStatus, error)
 }
 
 func (s *Store) AssignRoom(placeSlug, roomNumber, tenantName string, dueDay int, now time.Time) (*Invoice, error) {
-	placeSlug = normalizePlace(placeSlug)
+	placeSlug = s.resolvePlace(placeSlug)
 	if dueDay < 1 || dueDay > 28 {
 		return nil, errors.New("due_day must be between 1 and 28")
 	}
@@ -529,8 +602,33 @@ func (s *Store) AssignRoom(placeSlug, roomNumber, tenantName string, dueDay int,
 	return inv, nil
 }
 
+func (s *Store) UpdateTenant(placeSlug, roomNumber, tenantName string, dueDay int) error {
+	placeSlug = s.resolvePlace(placeSlug)
+	roomNumber = strings.TrimSpace(roomNumber)
+	tenantName = strings.TrimSpace(tenantName)
+	if dueDay < 1 || dueDay > 28 {
+		return errors.New("due_day must be between 1 and 28")
+	}
+	var occupied bool
+	err := s.DB.QueryRow(`SELECT is_occupied FROM rooms WHERE place_slug = ? AND room_number = ?`, placeSlug, roomNumber).Scan(&occupied)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("kamar tidak ditemukan")
+	}
+	if err != nil {
+		return err
+	}
+	if !occupied {
+		return errors.New("kamar sedang kosong")
+	}
+	_, err = s.DB.Exec(`
+		UPDATE rooms SET tenant_name = ?, due_day = ?
+		WHERE place_slug = ? AND room_number = ? AND is_occupied = 1
+	`, tenantName, dueDay, placeSlug, roomNumber)
+	return err
+}
+
 func (s *Store) VacateRoom(placeSlug, roomNumber, period string) error {
-	placeSlug = normalizePlace(placeSlug)
+	placeSlug = s.resolvePlace(placeSlug)
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
@@ -550,7 +648,7 @@ func (s *Store) VacateRoom(placeSlug, roomNumber, period string) error {
 }
 
 func (s *Store) UpdateRoomPrice(placeSlug, roomNumber string, newPrice int, period string) error {
-	placeSlug = normalizePlace(placeSlug)
+	placeSlug = s.resolvePlace(placeSlug)
 	if newPrice <= 0 {
 		return errors.New("monthly_price must be positive")
 	}
@@ -576,6 +674,85 @@ func (s *Store) UpdateRoomPrice(placeSlug, roomNumber string, newPrice int, peri
 	return tx.Commit()
 }
 
+func (s *Store) SetRoomInvoiceStatus(placeSlug, roomNumber, period, status string) error {
+	placeSlug = s.resolvePlace(placeSlug)
+	roomNumber = strings.TrimSpace(roomNumber)
+	period = strings.TrimSpace(period)
+	status = strings.ToUpper(strings.TrimSpace(status))
+	if status != "PAID" && status != "UNPAID" {
+		return errors.New("status tagihan harus PAID atau UNPAID")
+	}
+	if period == "" {
+		period = time.Now().Format("2006-01")
+	}
+	now := time.Now().UTC()
+
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var price, dueDay int
+	err = tx.QueryRow(`SELECT monthly_price, due_day FROM rooms WHERE place_slug = ? AND room_number = ?`, placeSlug, roomNumber).Scan(&price, &dueDay)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("kamar tidak ditemukan")
+	}
+	if err != nil {
+		return err
+	}
+
+	var invoiceID, dueDate string
+	err = tx.QueryRow(`
+		SELECT invoice_id, due_date
+		FROM invoices
+		WHERE place_slug = ? AND room_number = ? AND billing_period = ? AND status IN ('PAID', 'UNPAID')
+		ORDER BY CASE status WHEN 'PAID' THEN 0 ELSE 1 END, created_at DESC
+		LIMIT 1
+	`, placeSlug, roomNumber, period).Scan(&invoiceID, &dueDate)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		periodTime, parseErr := time.Parse("2006-01", period)
+		if parseErr != nil {
+			periodTime = now
+		}
+		invoiceID = generateInvoiceID(placeSlug, roomNumber, periodTime)
+		dueDate = fmt.Sprintf("%s-%02d", period, dueDay)
+		if _, err := tx.Exec(`
+			INSERT INTO invoices (invoice_id, place_slug, room_number, billing_period, amount_idr, due_date, status)
+			VALUES (?, ?, ?, ?, ?, ?, 'UNPAID')
+		`, invoiceID, placeSlug, roomNumber, period, price, dueDate); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+
+	if status == "PAID" {
+		delta, err := CalculateDaysDelta(dueDate, now)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`
+			UPDATE invoices
+			SET status = 'PAID', paid_at = ?, days_delta = ?, gateway_ref_id = COALESCE(NULLIF(gateway_ref_id, ''), 'manual')
+			WHERE invoice_id = ?
+		`, now, delta, invoiceID); err != nil {
+			return err
+		}
+	} else {
+		if _, err := tx.Exec(`
+			UPDATE invoices
+			SET status = 'UNPAID', paid_at = NULL, days_delta = NULL
+			WHERE invoice_id = ?
+		`, invoiceID); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
+}
+
 func (s *Store) GetOrCreateInvoice(room *Room, now time.Time) (*Invoice, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -583,7 +760,7 @@ func (s *Store) GetOrCreateInvoice(room *Room, now time.Time) (*Invoice, error) 
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	inv, err := ensureActiveInvoiceTx(tx, normalizePlace(room.PlaceSlug), room.RoomNumber, room.MonthlyPrice, room.DueDay, now)
+	inv, err := ensureActiveInvoiceTx(tx, s.resolvePlace(room.PlaceSlug), room.RoomNumber, room.MonthlyPrice, room.DueDay, now)
 	if err != nil {
 		return nil, err
 	}
@@ -594,7 +771,7 @@ func (s *Store) GetOrCreateInvoice(room *Room, now time.Time) (*Invoice, error) 
 }
 
 func (s *Store) GetCurrentInvoice(placeSlug, roomNumber, period string) (*Invoice, error) {
-	placeSlug = normalizePlace(placeSlug)
+	placeSlug = s.resolvePlace(placeSlug)
 	row := s.DB.QueryRow(`
 		SELECT invoice_id, place_slug, room_number, billing_period, amount_idr, due_date, status,
 		       COALESCE(gateway_order_id, ''), COALESCE(qris_string, ''), qris_expires_at, COALESCE(gateway_ref_id, ''),

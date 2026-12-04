@@ -3,7 +3,15 @@
   <div class="container header-inner">
     <div class="header-left">
       <a class="btn btn--secondary btn--sm" href="/atur" aria-label="Kembali">&#8592; Kembali</a>
-      <h1>Pengguna &amp; Hak Akses</h1>
+      <div class="header-brand">
+        <h1>Pengguna &amp; Hak Akses</h1>
+        {{if .User}}
+        <p class="helper header-meta">
+          <strong>{{.User.Username}}</strong>
+          <span class="badge badge--super">{{if .User.RoleName}}{{.User.RoleName}}{{else}}{{.User.Role}}{{end}} (Tier {{.User.RoleTier}})</span>
+        </p>
+        {{end}}
+      </div>
     </div>
     <button type="button" class="btn btn--secondary" data-open-menu aria-expanded="false">&#9776; Menu</button>
   </div>
@@ -12,7 +20,7 @@
 <main class="container">
   <div class="toolbar">
     <p class="helper" style="margin:0;">
-      Super Admin bisa mengatur pengguna, lokasi penugasan, halaman awal (auto-route), dan kata sandi.
+      Kelola role bertingkat, pengguna, lokasi penugasan, dan kata sandi. Pengguna hanya dapat mengelola role dan akun dengan tier lebih rendah.
     </p>
     <div class="admin-row__actions">
       <button type="button" class="btn btn--secondary" id="btn-open-self-password">Ganti Sandi Saya</button>
@@ -22,68 +30,155 @@
 
   <div id="user-notice" class="alert hidden" role="status" aria-live="polite"></div>
 
-  <section class="admin-list" aria-label="Daftar pengguna sistem">
-    {{range .Users}}
-    <div class="admin-row">
-      <div class="admin-row__info">
-        <div class="user-row__head">
-          <h2 class="room-card__name">{{.Username}}</h2>
-          {{if eq .Role "super_admin"}}
-            <span class="badge badge--super">SUPER ADMIN</span>
-          {{else}}
-            <span class="badge badge--vacant">{{.Role}}</span>
-            {{if .PlaceSlug}}
-              <span class="badge badge--paid">{{index $.PlaceNames .PlaceSlug}}</span>
-            {{end}}
-          {{end}}
-          {{if not .IsActive}}
-            <span class="badge badge--unpaid">NONAKTIF</span>
-          {{end}}
-        </div>
-        <div class="perm-list">
-          {{if eq .Role "super_admin"}}
-            <span class="perm-tag">Akses penuh semua lokasi &amp; manajemen pengguna</span>
-          {{else}}
-            <span class="perm-tag">Auto-route: {{viewLabel .DefaultView}}</span>
-            {{range .Permissions}}
-              <span class="perm-tag">{{permLabel .}}</span>
-            {{end}}
-          {{end}}
-        </div>
+  {{if .CanManageRoles}}
+  <section class="section-block" aria-labelledby="roles-heading">
+    <div class="section-block__head">
+      <div>
+        <h2 id="roles-heading">Hirarki Role &amp; Izin</h2>
+        <p class="helper" style="margin:2px 0 0;">Tier lebih tinggi dapat mengelola tier di bawahnya. Super Admin (Tier 100) terkunci permanen.</p>
       </div>
+      <button type="button" class="btn btn--primary" id="btn-open-create-role">+ Tambah Role Custom</button>
+    </div>
 
-      <div class="admin-row__actions">
-        {{if ne .Role "super_admin"}}
-        <button
-          type="button"
-          class="btn btn--secondary"
-          data-open-edit-user="{{.ID}}"
-          data-username="{{.Username}}"
-          data-role="{{.Role}}"
-          data-place="{{.PlaceSlug}}"
-          data-view="{{.DefaultView}}"
-          data-active="{{.IsActive}}"
-          data-perms="{{joinPerms .Permissions}}"
-        >
-          Atur Akses &amp; Sandi
-        </button>
-        <button
-          type="button"
-          class="btn btn--danger"
-          data-open-delete-user="{{.ID}}"
-          data-username="{{.Username}}"
-        >
-          Hapus
-        </button>
-        {{end}}
+    {{if eq (len .Roles) 0}}
+    <div class="empty-state" role="status">
+      <p>Belum ada role terdaftar.</p>
+    </div>
+    {{else}}
+    <div class="admin-list">
+      {{range .Roles}}
+      <div class="admin-row">
+        <div class="admin-row__info">
+          <div class="user-row__head">
+            <h3 class="room-card__name">{{.Name}}</h3>
+            <span class="badge badge--super num">Tier {{.Tier}}</span>
+            {{if not .IsEditable}}
+              <span class="badge badge--vacant">Terkunci</span>
+            {{else if .IsSystem}}
+              <span class="badge badge--vacant">Bawaan</span>
+            {{else}}
+              <span class="badge badge--paid">Custom</span>
+            {{end}}
+          </div>
+          <p class="helper" style="margin:4px 0 0;">Slug: <code>{{.Slug}}</code></p>
+          <div class="perm-list">
+            {{if eq (len .Permissions) 0}}
+              <span class="perm-tag">Tidak ada izin khusus</span>
+            {{else}}
+              {{range .Permissions}}
+                <span class="perm-tag">{{permLabel .}}</span>
+              {{end}}
+            {{end}}
+          </div>
+        </div>
+        <div class="admin-row__actions">
+          {{if and .IsEditable $.User (lt .Tier $.User.RoleTier)}}
+          <button
+            type="button"
+            class="btn btn--secondary"
+            data-open-edit-role="{{.Slug}}"
+            data-role-name="{{.Name}}"
+            data-role-tier="{{.Tier}}"
+            data-role-perms="{{joinPerms .Permissions}}"
+          >
+            Edit Role
+          </button>
+          {{end}}
+          {{if and (not .IsSystem) $.User (lt .Tier $.User.RoleTier)}}
+          <button
+            type="button"
+            class="btn btn--danger"
+            data-open-delete-role="{{.Slug}}"
+            data-role-name="{{.Name}}"
+          >
+            Hapus
+          </button>
+          {{end}}
+        </div>
       </div>
+      {{end}}
+    </div>
+    {{end}}
+  </section>
+  {{end}}
+
+  <section class="section-block" aria-labelledby="users-heading">
+    <div class="section-block__head">
+      <h2 id="users-heading">Daftar Pengguna</h2>
+    </div>
+
+    {{if eq (len .Users) 0}}
+    <div class="empty-state" role="status">
+      <p>Belum ada pengguna terdaftar.</p>
+    </div>
+    {{else}}
+    <div class="admin-list">
+      {{range .Users}}
+      <div class="admin-row">
+        <div class="admin-row__info">
+          <div class="user-row__head">
+            <h3 class="room-card__name">{{.Username}}</h3>
+            {{if eq .Role "super_admin"}}
+              <span class="badge badge--super">Super Admin · Tier {{.RoleTier}}</span>
+            {{else}}
+              <span class="badge badge--vacant">{{if .RoleName}}{{.RoleName}}{{else}}{{.Role}}{{end}} · Tier {{.RoleTier}}</span>
+            {{end}}
+            {{if .PlaceSlug}}
+              <span class="badge badge--paid">{{if and $.PlaceNames (index $.PlaceNames .PlaceSlug)}}{{index $.PlaceNames .PlaceSlug}}{{else}}{{.PlaceSlug}}{{end}}</span>
+            {{else if ne .Role "super_admin"}}
+              <span class="badge badge--vacant">Semua Lokasi</span>
+            {{end}}
+            {{if not .IsActive}}
+              <span class="badge badge--unpaid">NONAKTIF</span>
+            {{end}}
+          </div>
+          <div class="perm-list">
+            {{if eq .Role "super_admin"}}
+              <span class="perm-tag">Akses penuh semua lokasi &amp; manajemen sistem</span>
+            {{else}}
+              <span class="perm-tag">Auto-route: {{viewLabel .DefaultView}}</span>
+              {{range .Permissions}}
+                <span class="perm-tag">{{permLabel .}}</span>
+              {{end}}
+            {{end}}
+          </div>
+        </div>
+
+        <div class="admin-row__actions">
+          {{if and $.User (lt .RoleTier $.User.RoleTier)}}
+          <button
+            type="button"
+            class="btn btn--secondary"
+            data-open-edit-user="{{.ID}}"
+            data-username="{{.Username}}"
+            data-role="{{.Role}}"
+            data-place="{{.PlaceSlug}}"
+            data-view="{{.DefaultView}}"
+            data-active="{{.IsActive}}"
+            data-perms="{{joinPerms .Permissions}}"
+          >
+            Atur Akses &amp; Sandi
+          </button>
+          <button
+            type="button"
+            class="btn btn--danger"
+            data-open-delete-user="{{.ID}}"
+            data-username="{{.Username}}"
+          >
+            Hapus
+          </button>
+          {{end}}
+        </div>
+      </div>
+      {{end}}
     </div>
     {{end}}
   </section>
 </main>
 
 <dialog id="dialog-self-password" class="sheet" aria-labelledby="self-pass-title">
-  <h2 id="self-pass-title">Ganti Kata Sandi Super Admin</h2>
+  <h2 id="self-pass-title">Ganti Kata Sandi Saya</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
   <form id="form-self-password">
     <div class="field">
       <label for="self-current-pass">Kata Sandi Saat Ini</label>
@@ -106,6 +201,7 @@
 
 <dialog id="dialog-create-user" class="sheet" aria-labelledby="create-user-title">
   <h2 id="create-user-title">Tambah Pengguna Baru</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
   <form id="form-create-user">
     <div class="field">
       <label for="new-username">Username</label>
@@ -116,8 +212,19 @@
       <input id="new-password" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="Minimal 8 karakter" required>
     </div>
     <div class="field">
+      <label for="new-user-role">Role</label>
+      <select id="new-user-role" name="role" required>
+        {{range .Roles}}
+          {{if and $.User (lt .Tier $.User.RoleTier)}}
+          <option value="{{.Slug}}" data-role-perms="{{joinPerms .Permissions}}">{{.Name}} (Tier {{.Tier}})</option>
+          {{end}}
+        {{end}}
+      </select>
+    </div>
+    <div class="field">
       <label for="new-user-place">Lokasi Kosan</label>
-      <select id="new-user-place" name="place_slug" required>
+      <select id="new-user-place" name="place_slug">
+        <option value="">Semua Lokasi</option>
         {{range .Places}}
         <option value="{{.Slug}}">{{.Name}} (/{{.Slug}})</option>
         {{end}}
@@ -128,28 +235,14 @@
       <select id="new-user-view" name="default_view">
         <option value="kamar">Dashboard Kamar (/atur)</option>
         <option value="verifikasi">Verifikasi Pembayaran (/atur/verifikasi)</option>
-        <option value="status">Monitoring Status Publik (/)</option>
+        <option value="status">Monitoring Status Kamar (/)</option>
       </select>
-    </div>
-    <div class="field">
-      <label for="new-role-preset">Preset Role</label>
-      <select id="new-role-preset">
-        <option value="pic">Penjaga Kos (PIC) - Monitoring &amp; Update Kamar</option>
-        <option value="viewer">Monitoring Saja (Viewer)</option>
-        <option value="custom">Role Custom</option>
-      </select>
-    </div>
-    <div class="field">
-      <label for="new-role-name">Nama Role</label>
-      <input id="new-role-name" name="role" type="text" value="pic" required>
     </div>
     <fieldset class="perm-fieldset">
-      <legend>Hak Akses Dinamis</legend>
-      <label class="check-row"><input type="checkbox" name="perms" value="dashboard.view" checked> Monitoring Dashboard (/atur)</label>
-      <label class="check-row"><input type="checkbox" name="perms" value="room.manage" checked> Isi &amp; Kosongkan Kamar</label>
-      <label class="check-row"><input type="checkbox" name="perms" value="price.manage"> Ubah Harga Kamar</label>
-      <label class="check-row"><input type="checkbox" name="perms" value="qr.print"> Cetak Stiker QR Pintu</label>
-      <label class="check-row"><input type="checkbox" name="perms" value="payment.verify"> Verifikasi Bukti Transfer &amp; Tunai</label>
+      <legend>Izin Tambahan / Penyesuaian</legend>
+      {{range .AllPermissions}}
+      <label class="check-row"><input type="checkbox" name="perms" value="{{.}}"> {{permLabel .}}</label>
+      {{end}}
     </fieldset>
     <div class="sheet__actions">
       <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
@@ -160,11 +253,23 @@
 
 <dialog id="dialog-edit-user" class="sheet" aria-labelledby="edit-user-title">
   <h2 id="edit-user-title">Atur Hak Akses</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
   <form id="form-edit-user">
     <input type="hidden" id="edit-user-id" name="id">
     <div class="field">
+      <label for="edit-user-role">Role</label>
+      <select id="edit-user-role" name="role" required>
+        {{range .Roles}}
+          {{if and $.User (lt .Tier $.User.RoleTier)}}
+          <option value="{{.Slug}}" data-role-perms="{{joinPerms .Permissions}}">{{.Name}} (Tier {{.Tier}})</option>
+          {{end}}
+        {{end}}
+      </select>
+    </div>
+    <div class="field">
       <label for="edit-user-place">Lokasi Kosan</label>
-      <select id="edit-user-place" name="place_slug" required>
+      <select id="edit-user-place" name="place_slug">
+        <option value="">Semua Lokasi</option>
         {{range .Places}}
         <option value="{{.Slug}}">{{.Name}} (/{{.Slug}})</option>
         {{end}}
@@ -175,20 +280,14 @@
       <select id="edit-user-view" name="default_view">
         <option value="kamar">Dashboard Kamar (/atur)</option>
         <option value="verifikasi">Verifikasi Pembayaran (/atur/verifikasi)</option>
-        <option value="status">Monitoring Status Publik (/)</option>
+        <option value="status">Monitoring Status Kamar (/)</option>
       </select>
     </div>
-    <div class="field">
-      <label for="edit-role-name">Nama Role</label>
-      <input id="edit-role-name" name="role" type="text" required>
-    </div>
     <fieldset class="perm-fieldset">
-      <legend>Hak Akses Dinamis</legend>
-      <label class="check-row"><input type="checkbox" name="edit_perms" value="dashboard.view"> Monitoring Dashboard (/atur)</label>
-      <label class="check-row"><input type="checkbox" name="edit_perms" value="room.manage"> Isi &amp; Kosongkan Kamar</label>
-      <label class="check-row"><input type="checkbox" name="edit_perms" value="price.manage"> Ubah Harga Kamar</label>
-      <label class="check-row"><input type="checkbox" name="edit_perms" value="qr.print"> Cetak Stiker QR Pintu</label>
-      <label class="check-row"><input type="checkbox" name="edit_perms" value="payment.verify"> Verifikasi Bukti Transfer &amp; Tunai</label>
+      <legend>Izin Tambahan / Penyesuaian</legend>
+      {{range .AllPermissions}}
+      <label class="check-row"><input type="checkbox" name="edit_perms" value="{{.}}"> {{permLabel .}}</label>
+      {{end}}
     </fieldset>
     <div class="field">
       <label class="check-row"><input type="checkbox" id="edit-user-active" checked> Akun Aktif (bisa login)</label>
@@ -206,6 +305,7 @@
 
 <dialog id="dialog-delete-user" class="sheet" aria-labelledby="delete-user-title">
   <h2 id="delete-user-title">Hapus Pengguna</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
   <p id="delete-user-text"></p>
   <form id="form-delete-user">
     <input type="hidden" id="delete-user-id" name="id">
@@ -216,9 +316,81 @@
   </form>
 </dialog>
 
-<dialog id="admin-menu-drawer" class="drawer" aria-label="Menu navigasi super admin">
+{{if .CanManageRoles}}
+<dialog id="dialog-create-role" class="sheet" aria-labelledby="create-role-title">
+  <h2 id="create-role-title">Tambah Role Custom</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <form id="form-create-role">
+    <div class="field">
+      <label for="new-role-label">Nama Role</label>
+      <input id="new-role-label" name="name" type="text" placeholder="Contoh: Finance atau Supervisor" required>
+    </div>
+    <div class="field">
+      <label for="new-role-slug">Slug Role</label>
+      <input id="new-role-slug" name="slug" type="text" placeholder="Contoh: finance" required>
+      <p class="helper">Huruf kecil, angka, garis bawah, atau tanda hubung.</p>
+    </div>
+    <div class="field">
+      <label for="new-role-tier">Tier Hirarki (1 sampai 99)</label>
+      <input id="new-role-tier" name="tier" type="number" min="1" max="99" value="40" required>
+      <p class="helper">Angka lebih tinggi memiliki kedudukan lebih tinggi dalam hirarki.</p>
+    </div>
+    <fieldset class="perm-fieldset">
+      <legend>Hak Akses Role</legend>
+      {{range .AllPermissions}}
+      <label class="check-row"><input type="checkbox" name="create_role_perms" value="{{.}}"> {{permLabel .}}</label>
+      {{end}}
+    </fieldset>
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--primary">Simpan Role</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dialog-edit-role" class="sheet" aria-labelledby="edit-role-title">
+  <h2 id="edit-role-title">Edit Role</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <form id="form-edit-role">
+    <input type="hidden" id="edit-role-slug">
+    <div class="field">
+      <label for="edit-role-label">Nama Role</label>
+      <input id="edit-role-label" name="name" type="text" required>
+    </div>
+    <div class="field">
+      <label for="edit-role-tier">Tier Hirarki (1 sampai 99)</label>
+      <input id="edit-role-tier" name="tier" type="number" min="1" max="99" required>
+    </div>
+    <fieldset class="perm-fieldset">
+      <legend>Hak Akses Role</legend>
+      {{range .AllPermissions}}
+      <label class="check-row"><input type="checkbox" name="edit_role_perms" value="{{.}}"> {{permLabel .}}</label>
+      {{end}}
+    </fieldset>
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--primary">Simpan Perubahan</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dialog-delete-role" class="sheet" aria-labelledby="delete-role-title">
+  <h2 id="delete-role-title">Hapus Role Custom</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <p id="delete-role-text"></p>
+  <form id="form-delete-role">
+    <input type="hidden" id="delete-role-slug">
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--danger">Ya, Hapus Role</button>
+    </div>
+  </form>
+</dialog>
+{{end}}
+
+<dialog id="admin-menu-drawer" class="drawer" aria-label="Menu navigasi admin">
   <div class="drawer__head">
-    <strong>Menu Super Admin</strong>
+    <strong>Menu Admin</strong>
     <button type="button" class="btn btn--secondary btn--sm" data-close-dialog>Tutup</button>
   </div>
   <nav class="drawer__nav">
@@ -227,7 +399,7 @@
     <a class="drawer__link" href="/atur/print-qr">Stiker QR Pintu</a>
     <a class="drawer__link" href="/atur/bank">Rekening Bank Transfer</a>
     <a class="drawer__link drawer__link--active" href="/atur/users" aria-current="page">Pengguna &amp; Role</a>
-    <a class="drawer__link" href="/" target="_blank" rel="noopener">Home (Tampilan Publik) &#8599;</a>
+    <a class="drawer__link" href="/">Status Kamar (Beranda)</a>
     <form method="POST" action="/atur/logout" style="margin:8px 0 0;">
       <button type="submit" class="btn btn--danger btn--full">Keluar</button>
     </form>

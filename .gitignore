@@ -13,5 +13,4 @@ kosan_api_key.txt
 kosan_dev_api_key.txt
 PK_SSH_VPS
 SSH_VPS.pub
-deploy_vps.sh
 .env.deploy

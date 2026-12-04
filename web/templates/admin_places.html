@@ -1,10 +1,17 @@
 {{define "content"}}
 <header class="site-header">
   <div class="container header-inner">
-    <div>
-      <h1>Dashboard Super Admin</h1>
-      <p class="helper" style="margin:2px 0 0;">
-        {{.CurrentUser.Username}} · {{.PeriodLabel}}
+    <div class="header-brand">
+      <h1>Dashboard Lokasi Kosan</h1>
+      <p class="helper header-meta">
+        {{if .User}}
+        <strong>{{.User.Username}}</strong>
+        <span class="badge badge--super">{{if .User.RoleName}}{{.User.RoleName}}{{else}}{{.User.Role}}{{end}}</span>
+        {{end}}
+        {{if .PeriodLabel}}
+        <span aria-hidden="true">·</span>
+        <span>{{.PeriodLabel}}</span>
+        {{end}}
       </p>
     </div>
     <button type="button" class="btn btn--secondary" data-open-menu aria-expanded="false">&#9776; Menu</button>
@@ -12,24 +19,28 @@
 </header>
 
 <main class="container">
-  <section aria-label="Akses cepat Super Admin" style="margin-top:14px;">
+  <section aria-label="Akses cepat admin" style="margin-top:14px;">
     <div class="hub-grid">
       <a class="hub-tile" href="/atur/verifikasi">
         <span class="hub-tile__title">Verifikasi Bayar</span>
         {{if gt .PendingProofCount 0}}
-        <span class="badge badge--unpaid num">{{.PendingProofCount}} Menunggu</span>
+        <span class="badge badge--pending num">{{.PendingProofCount}} Menunggu</span>
         {{else}}
         <span class="hub-tile__desc">Transfer &amp; Tunai</span>
         {{end}}
       </a>
+      {{if .CanManageBanks}}
       <a class="hub-tile" href="/atur/bank">
         <span class="hub-tile__title">Rekening Bank</span>
         <span class="hub-tile__desc">Atur bank transfer</span>
       </a>
+      {{end}}
+      {{if .CanManageUsers}}
       <a class="hub-tile" href="/atur/users">
         <span class="hub-tile__title">Pengguna &amp; Role</span>
-        <span class="hub-tile__desc">Tambah staff &amp; izin</span>
+        <span class="hub-tile__desc">Staff, role &amp; izin</span>
       </a>
+      {{end}}
       <a class="hub-tile" href="/atur/print-qr">
         <span class="hub-tile__title">Stiker QR Pintu</span>
         <span class="hub-tile__desc">Cetak / scan QR</span>
@@ -39,11 +50,18 @@
 
   <div class="toolbar" style="margin-top:20px;">
     <h2 style="margin:0;">Lokasi Kosan</h2>
+    {{if .CanManagePlaces}}
     <button type="button" class="btn btn--primary" id="btn-open-create-place">+ Tambah Lokasi</button>
+    {{end}}
   </div>
 
   <div id="place-notice" class="alert hidden" role="status" aria-live="polite"></div>
 
+  {{if eq (len .Places) 0}}
+  <div class="empty-state" role="status">
+    <p>Belum ada lokasi kosan. Tambahkan lokasi pertama untuk mulai mengelola kamar.</p>
+  </div>
+  {{else}}
   <section class="place-grid" aria-label="Daftar lokasi kosan">
     {{range .Places}}
     <article class="place-card">
@@ -58,14 +76,20 @@
       </div>
       <div class="place-card__actions">
         <a class="btn btn--primary" href="/atur?place={{.Slug}}">Kelola Kamar</a>
+        <a class="btn btn--secondary" href="/?place={{.Slug}}">Lihat Status</a>
         <a class="btn btn--secondary" href="/atur/print-qr?place={{.Slug}}">QR Pintu</a>
+        {{if $.CanManagePlaces}}
         <button type="button" class="btn btn--secondary" data-open-edit-place="{{.Slug}}" data-place-name="{{.Name}}">Edit</button>
+        <button type="button" class="btn btn--danger" data-open-delete-place="{{.Slug}}" data-place-name="{{.Name}}">Hapus</button>
+        {{end}}
       </div>
     </article>
     {{end}}
   </section>
+  {{end}}
 </main>
 
+{{if .CanManagePlaces}}
 <dialog id="dialog-create-place" class="sheet" aria-labelledby="create-place-title">
   <h2 id="create-place-title">Tambah Lokasi Kosan</h2>
   <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
@@ -87,33 +111,80 @@
 </dialog>
 
 <dialog id="dialog-edit-place" class="sheet" aria-labelledby="edit-place-title">
-  <h2 id="edit-place-title">Edit Nama Lokasi</h2>
+  <h2 id="edit-place-title">Edit Lokasi Kosan</h2>
   <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
   <form id="form-edit-place">
-    <input type="hidden" id="edit-place-slug">
+    <input type="hidden" id="edit-place-old-slug">
     <div class="field">
       <label for="edit-place-name">Nama Lokasi</label>
       <input id="edit-place-name" type="text" required>
     </div>
+    <div class="field">
+      <label for="edit-place-new-slug">Slug URL</label>
+      <input id="edit-place-new-slug" type="text" required>
+      <p class="helper">Perhatian: mengubah slug akan mengubah URL pembayaran QR. Stiker QR lama perlu dicetak ulang.</p>
+    </div>
     <div class="sheet__actions">
       <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
-      <button type="submit" class="btn btn--primary">Simpan</button>
+      <button type="submit" class="btn btn--primary">Simpan Perubahan</button>
     </div>
   </form>
 </dialog>
 
-<dialog id="admin-menu-drawer" class="drawer" aria-label="Menu navigasi super admin">
+<dialog id="dialog-delete-place" class="sheet" aria-labelledby="delete-place-title">
+  <h2 id="delete-place-title">Hapus Lokasi Kosan</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <p id="delete-place-text"></p>
+  <form id="form-delete-place">
+    <input type="hidden" id="delete-place-slug">
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--danger">Ya, Hapus Lokasi</button>
+    </div>
+  </form>
+</dialog>
+{{end}}
+
+<dialog id="dialog-self-password" class="sheet" aria-labelledby="self-pass-title">
+  <h2 id="self-pass-title">Ganti Kata Sandi Saya</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <form id="form-self-password">
+    <div class="field">
+      <label for="self-current-pass">Kata Sandi Saat Ini</label>
+      <input id="self-current-pass" type="password" autocomplete="current-password" required>
+    </div>
+    <div class="field">
+      <label for="self-new-pass">Kata Sandi Baru</label>
+      <input id="self-new-pass" type="password" autocomplete="new-password" minlength="8" placeholder="Minimal 8 karakter" required>
+    </div>
+    <div class="field">
+      <label for="self-confirm-pass">Ulangi Kata Sandi Baru</label>
+      <input id="self-confirm-pass" type="password" autocomplete="new-password" minlength="8" required>
+    </div>
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--primary">Simpan Sandi</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="admin-menu-drawer" class="drawer" aria-label="Menu navigasi admin">
   <div class="drawer__head">
-    <strong>Menu Super Admin</strong>
+    <strong>Menu Admin</strong>
     <button type="button" class="btn btn--secondary btn--sm" data-close-dialog>Tutup</button>
   </div>
   <nav class="drawer__nav">
     <a class="drawer__link drawer__link--active" href="/atur" aria-current="page">Dashboard Lokasi</a>
     <a class="drawer__link" href="/atur/verifikasi">Verifikasi Pembayaran</a>
     <a class="drawer__link" href="/atur/print-qr">Stiker QR Pintu</a>
+    {{if .CanManageBanks}}
     <a class="drawer__link" href="/atur/bank">Rekening Bank Transfer</a>
+    {{end}}
+    {{if .CanManageUsers}}
     <a class="drawer__link" href="/atur/users">Pengguna &amp; Role</a>
-    <a class="drawer__link" href="/" target="_blank" rel="noopener">Home (Tampilan Publik) &#8599;</a>
+    {{end}}
+    <a class="drawer__link" href="/">Status Kamar (Beranda)</a>
+    <button type="button" class="drawer__link btn btn--secondary" id="btn-open-self-password" style="justify-content:flex-start; margin-top:4px;">Ganti Kata Sandi Saya</button>
     <form method="POST" action="/atur/logout" style="margin:8px 0 0;">
       <button type="submit" class="btn btn--danger btn--full">Keluar</button>
     </form>

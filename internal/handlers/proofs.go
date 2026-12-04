@@ -23,11 +23,12 @@ type BankInfo struct {
 
 func (s *Server) handleLegacyBayarRedirect(w http.ResponseWriter, r *http.Request) {
 	room := strings.TrimSpace(r.PathValue("room"))
+	place := s.firstPlaceSlug()
 	if room != "" {
-		http.Redirect(w, r, "/"+db.DefaultPlaceSlug+"/bayar/"+room, http.StatusFound)
+		http.Redirect(w, r, "/"+place+"/bayar/"+room, http.StatusFound)
 		return
 	}
-	http.Redirect(w, r, "/"+db.DefaultPlaceSlug+"/bayar", http.StatusFound)
+	http.Redirect(w, r, "/"+place+"/bayar", http.StatusFound)
 }
 
 func (s *Server) handleBayarPage(w http.ResponseWriter, r *http.Request) {
@@ -228,7 +229,7 @@ func (s *Server) runAsyncOCR(proofID int64, invoiceID string, amountIDR int, rel
 func (s *Server) handleAdminVerifikasiPage(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.authenticatedUser(r)
 	if !ok {
-		http.Redirect(w, r, "/atur", http.StatusSeeOther)
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
 	if !u.HasPermission(db.PermPaymentVerify) {
@@ -237,23 +238,26 @@ func (s *Server) handleAdminVerifikasiPage(w http.ResponseWriter, r *http.Reques
 	}
 
 	filterPlace := strings.TrimSpace(r.URL.Query().Get("place"))
-	if !u.IsSuperAdmin() {
+	if u.PlaceSlug != "" {
 		filterPlace = u.PlaceSlug
 	}
-	places, _ := s.db.ListPlaces()
+	allPlaces, _ := s.db.ListPlaces()
+	places := filterAccessiblePlaces(u, allPlaces)
 	proofs, err := s.db.ListPaymentProofs(filterPlace, 60)
 	if err != nil {
 		http.Error(w, "Gagal memuat daftar verifikasi.", http.StatusInternalServerError)
 		return
 	}
 	s.render(w, http.StatusOK, "admin_verifikasi.html", map[string]any{
-		"Title":        "Verifikasi Pembayaran",
-		"CurrentUser":  u,
-		"IsSuperAdmin": u.IsSuperAdmin(),
-		"CanPrintQR":   u.HasPermission(db.PermQRPrint),
-		"Places":       places,
-		"ActivePlace":  filterPlace,
-		"Proofs":       proofs,
+		"Title":           "Verifikasi Pembayaran",
+		"User":            u,
+		"CurrentUser":     u,
+		"IsSuperAdmin":    u.IsSuperAdmin(),
+		"CanPrintQR":      u.HasPermission(db.PermQRPrint),
+		"CanManagePlaces": u.IsSuperAdmin() || u.HasPermission(db.PermPlaceManage),
+		"Places":          places,
+		"ActivePlace":     filterPlace,
+		"Proofs":          proofs,
 	})
 }
 
@@ -367,6 +371,47 @@ func (s *Server) handleRejectProof(w http.ResponseWriter, r *http.Request) {
 	if err := s.db.ReviewPaymentProof(req.ID, db.ProofRejected, u.Username, note); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Gagal menolak bukti pembayaran."})
 		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
+}
+
+func (s *Server) handleDeleteProof(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.authenticatedUser(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
+		return
+	}
+	if !u.HasPermission(db.PermPaymentVerify) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akun ini tidak punya izin menghapus bukti pembayaran."})
+		return
+	}
+	var req struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
+		return
+	}
+	proof, err := s.db.GetPaymentProof(req.ID)
+	if err != nil || proof == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "Bukti pembayaran tidak ditemukan."})
+		return
+	}
+	if !u.CanAccessPlace(proof.PlaceSlug) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Tidak punya akses ke lokasi kos ini."})
+		return
+	}
+	filePath, err := s.db.DeletePaymentProof(req.ID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if filePath != "" {
+		if s.media != nil {
+			_ = s.media.Delete(filePath)
+		} else {
+			_ = os.Remove(filePath)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
 }

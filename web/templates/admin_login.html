@@ -2,19 +2,21 @@
 <header class="site-header">
   <div class="container container--narrow">
     <h1>Masuk Pengaturan Kos</h1>
+    <p class="helper" style="margin:4px 0 0;">Masuk dengan akun kamu untuk melihat status kamar atau mengelola kosan.</p>
   </div>
 </header>
 
 <main class="container container--narrow">
-  <section class="panel">
+  <section class="panel" aria-labelledby="login-form-heading">
+    <h2 id="login-form-heading" class="sr-only">Form Masuk</h2>
     {{if .Error}}
     <div class="alert alert--error" role="alert">{{.Error}}</div>
     {{end}}
 
-    <form method="POST" action="/atur/login">
+    <form method="POST" action="/atur/login" novalidate>
       <div class="field">
         <label for="username">Username</label>
-        <input id="username" name="username" type="text" autocomplete="username" required>
+        <input id="username" name="username" type="text" autocomplete="username" autofocus required>
       </div>
       <div class="field">
         <label for="password">Kata Sandi</label>
@@ -24,8 +26,4 @@
     </form>
   </section>
 </main>
-
-<footer class="site-footer">
-  <a class="footer-link" href="/">Kembali ke Status Kosan</a>
-</footer>
 {{end}}

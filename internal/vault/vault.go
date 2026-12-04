@@ -280,6 +280,116 @@ func (s *Store) VerifyTenantPhone(placeSlug, roomNumber, rawPhone string) (bool,
 	return hmac.Equal([]byte(candidate), []byte(a.PhoneHMAC)), nil
 }
 
+func (s *Store) RenamePlace(oldSlug, newSlug string) error {
+	oldSlug = strings.TrimSpace(oldSlug)
+	newSlug = strings.TrimSpace(newSlug)
+	if oldSlug == "" || newSlug == "" || oldSlug == newSlug {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	tf, err := s.readTenantsLocked()
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+
+	oldPrefix := oldSlug + ":"
+	migrated := make(map[string]*TenantAssignment, len(tf.Assignments))
+	// First pass: copy non-matching keys and migrate prefixed keys.
+	for k, v := range tf.Assignments {
+		if strings.HasPrefix(k, oldPrefix) {
+			room := strings.TrimPrefix(k, oldPrefix)
+			migrated[newSlug+":"+room] = v
+			continue
+		}
+		if oldSlug == "tempat-1" && !strings.Contains(k, ":") {
+			// Handle legacy bare room keys in second pass so prefixed keys win if both exist.
+			continue
+		}
+		migrated[k] = v
+	}
+	if oldSlug == "tempat-1" {
+		for k, v := range tf.Assignments {
+			if !strings.Contains(k, ":") {
+				newKey := newSlug + ":" + k
+				if existing, ok := migrated[newKey]; !ok || existing == nil {
+					migrated[newKey] = v
+				}
+			}
+		}
+	}
+	tf.Assignments = migrated
+	return writeJSONAtomic(s.tenantsPath, tf)
+}
+
+func (s *Store) DeletePlace(slug string) error {
+	slug = strings.TrimSpace(slug)
+	if slug == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	tf, err := s.readTenantsLocked()
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+
+	prefix := slug + ":"
+	for k := range tf.Assignments {
+		if strings.HasPrefix(k, prefix) {
+			delete(tf.Assignments, k)
+		} else if slug == "tempat-1" && !strings.Contains(k, ":") {
+			delete(tf.Assignments, k)
+		}
+	}
+	return writeJSONAtomic(s.tenantsPath, tf)
+}
+
+func (s *Store) RenameRoom(placeSlug, oldRoom, newRoom string) error {
+	oldRoom = strings.TrimSpace(oldRoom)
+	newRoom = strings.TrimSpace(newRoom)
+	if oldRoom == "" || newRoom == "" || oldRoom == newRoom {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	tf, err := s.readTenantsLocked()
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+
+	oldKey := tenantSlotKey(placeSlug, oldRoom)
+	newKey := tenantSlotKey(placeSlug, newRoom)
+	val, hasOld := tf.Assignments[oldKey]
+	if hasOld {
+		delete(tf.Assignments, oldKey)
+	}
+	if placeSlug == "" || placeSlug == "tempat-1" {
+		if legacyVal, hasLegacy := tf.Assignments[oldRoom]; hasLegacy {
+			if val == nil {
+				val = legacyVal
+			}
+			delete(tf.Assignments, oldRoom)
+		}
+	}
+	if val != nil {
+		tf.Assignments[newKey] = val
+	}
+	return writeJSONAtomic(s.tenantsPath, tf)
+}
+
 func (s *Store) readTenantsLocked() (*TenantsFile, error) {
 	raw, err := os.ReadFile(s.tenantsPath)
 	if err != nil {

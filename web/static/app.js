@@ -48,6 +48,33 @@
     }
   }
 
+  function getActivePlace(el) {
+    if (el) {
+      var dp = el.getAttribute("data-place");
+      if (dp) return dp;
+    }
+    var container = document.querySelector("[data-active-place]");
+    if (container) {
+      var ap = container.getAttribute("data-active-place");
+      if (ap) return ap;
+    }
+    return new URLSearchParams(window.location.search).get("place") || "";
+  }
+
+  function setFormLoading(form, isLoading) {
+    if (!form) return;
+    var btn = form.querySelector('button[type="submit"]');
+    if (!btn) return;
+    if (isLoading) {
+      if (!btn.dataset.origText) btn.dataset.origText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Memproses...";
+    } else {
+      btn.disabled = false;
+      if (btn.dataset.origText) btn.textContent = btn.dataset.origText;
+    }
+  }
+
   // Register lightweight service worker for PWA installability.
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", function () {
@@ -71,7 +98,8 @@
         var visible = 0;
         cards.forEach(function (card) {
           var status = card.getAttribute("data-status");
-          var show = target === "all" || status === target;
+          var isPending = card.getAttribute("data-pending") === "true";
+          var show = target === "all" || (target === "pending" ? isPending : status === target);
           card.classList.toggle("hidden", !show);
           if (show) visible++;
         });
@@ -85,7 +113,7 @@
   // Screen 2: Unified tenant payment portal (place + room selector + QRIS / Bank Transfer / Cash).
   var payForm = document.getElementById("pay-form");
   if (payForm) {
-    var placeSlug = payForm.getAttribute("data-place") || "tempat-1";
+    var placeSlug = getActivePlace(payForm);
     var roomSelect = document.getElementById("room-select");
     var selectedPriceEl = document.getElementById("selected-price");
     var roomPaidNotice = document.getElementById("room-paid-notice");
@@ -420,74 +448,7 @@
     });
   }
 
-  // Admin verification queue (approve / reject bank transfer or cash proofs).
-  var verifyNotice = document.getElementById("verify-notice");
-  function showVerifyNotice(msg, isError) {
-    if (!verifyNotice) return;
-    verifyNotice.textContent = msg;
-    verifyNotice.className = "alert " + (isError ? "alert--error" : "alert--success");
-    verifyNotice.classList.remove("hidden");
-  }
-
-  document.querySelectorAll("[data-approve-proof]").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var id = parseInt(btn.getAttribute("data-approve-proof"), 10);
-      btn.disabled = true;
-      fetch("/api/atur/proofs/approve", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: id })
-      })
-        .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
-        .then(function (res) {
-          if (!res.ok) {
-            showVerifyNotice(res.body.error || "Gagal mengonfirmasi pembayaran.", true);
-            btn.disabled = false;
-            return;
-          }
-          window.location.reload();
-        })
-        .catch(function () {
-          showVerifyNotice("Koneksi terputus.", true);
-          btn.disabled = false;
-        });
-    });
-  });
-
-  document.querySelectorAll("[data-reject-proof]").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var id = parseInt(btn.getAttribute("data-reject-proof"), 10);
-      btn.disabled = true;
-      fetch("/api/atur/proofs/reject", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: id })
-      })
-        .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
-        .then(function (res) {
-          if (!res.ok) {
-            showVerifyNotice(res.body.error || "Gagal menolak bukti pembayaran.", true);
-            btn.disabled = false;
-            return;
-          }
-          window.location.reload();
-        })
-        .catch(function () {
-          showVerifyNotice("Koneksi terputus.", true);
-          btn.disabled = false;
-        });
-    });
-  });
-
-  // Screen 3: Admin dialogs (Isi Kamar, Kosongkan, Ubah Harga).
-  var adminNotice = document.getElementById("admin-notice");
-  function showAdminNotice(msg, isError) {
-    if (!adminNotice) return;
-    adminNotice.textContent = msg;
-    adminNotice.className = "alert " + (isError ? "alert--error" : "alert--success");
-    adminNotice.classList.remove("hidden");
-  }
-
+  // Shared dialog close (button, backdrop click, native Escape) + error reset.
   function bindDialogClose(dlg) {
     if (!dlg) return;
     dlg.querySelectorAll("[data-close-dialog]").forEach(function (btn) {
@@ -496,55 +457,34 @@
     dlg.addEventListener("click", function (e) {
       if (e.target === dlg) dlg.close();
     });
+    dlg.addEventListener("close", function () {
+      clearDialogError(dlg);
+    });
   }
 
-  var assignDialog = document.getElementById("dialog-assign");
-  var vacateDialog = document.getElementById("dialog-vacate");
-  var priceDialog = document.getElementById("dialog-price");
-  bindDialogClose(assignDialog);
-  bindDialogClose(vacateDialog);
-  bindDialogClose(priceDialog);
+  function makeNotice(el) {
+    return function (msg, isError) {
+      if (!el) return;
+      el.textContent = msg;
+      el.className = "alert " + (isError ? "alert--error" : "alert--success");
+      el.classList.remove("hidden");
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
+  }
 
-  document.querySelectorAll("[data-open-assign]").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var room = btn.getAttribute("data-open-assign");
-      var place = btn.getAttribute("data-place") || "tempat-1";
-      document.getElementById("assign-room-title").textContent = "Isi Kamar " + room;
-      document.getElementById("assign-place-input").value = place;
-      document.getElementById("assign-room-input").value = room;
-      document.getElementById("assign-tenant-name").value = "";
-      document.getElementById("assign-phone").value = "";
-      document.getElementById("assign-due-day").value = btn.getAttribute("data-due-day") || "5";
-      assignDialog.showModal();
-    });
-  });
+  var showVerifyNotice = makeNotice(document.getElementById("verify-notice"));
+  var showAdminNotice = makeNotice(document.getElementById("admin-notice"));
+  var showUserNotice = makeNotice(document.getElementById("user-notice"));
+  var showBankNotice = makeNotice(document.getElementById("bank-notice"));
+  var showPlaceNotice = makeNotice(document.getElementById("place-notice"));
 
-  document.querySelectorAll("[data-open-vacate]").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var room = btn.getAttribute("data-open-vacate");
-      var place = btn.getAttribute("data-place") || "tempat-1";
-      document.getElementById("vacate-place-input").value = place;
-      document.getElementById("vacate-room-input").value = room;
-      document.getElementById("vacate-confirm-text").textContent =
-        "Yakin mau kosongkan Kamar " + room + "? Data penghuni lama bakal dihapus dari kamar ini.";
-      vacateDialog.showModal();
-    });
-  });
-
-  document.querySelectorAll("[data-open-price]").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var room = btn.getAttribute("data-open-price");
-      var place = btn.getAttribute("data-place") || "tempat-1";
-      document.getElementById("price-room-title").textContent = "Ubah Harga Kamar " + room;
-      document.getElementById("price-place-input").value = place;
-      document.getElementById("price-room-input").value = room;
-      document.getElementById("price-amount").value = btn.getAttribute("data-price") || "";
-      priceDialog.showModal();
-    });
-  });
-
-  function postAdminJSON(url, payload, dialog) {
+  function postJSON(url, payload, opts) {
+    opts = opts || {};
+    var dialog = opts.dialog || null;
+    var form = opts.form || (dialog ? dialog.querySelector("form") : null);
+    var notice = opts.notice || showAdminNotice;
     clearDialogError(dialog);
+    setFormLoading(form, true);
     return fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -553,251 +493,26 @@
       .then(parseResponse)
       .then(function (res) {
         if (!res.ok) {
-          var msg = res.body.error || "Gagal menyimpan perubahan.";
-          if (!showDialogError(dialog, msg)) showAdminNotice(msg, true);
-          return;
+          var msg = res.body.error || opts.fallbackError || "Gagal menyimpan perubahan.";
+          if (!showDialogError(dialog, msg)) notice(msg, true);
+          return false;
         }
         if (dialog) dialog.close();
-        window.location.reload();
+        if (typeof opts.onSuccess === "function") {
+          opts.onSuccess(res.body);
+        } else {
+          window.location.reload();
+        }
+        return true;
       })
       .catch(function () {
         var msg = "Koneksi terputus. Cek internet lalu coba lagi.";
-        if (!showDialogError(dialog, msg)) showAdminNotice(msg, true);
-      });
-  }
-
-  var assignForm = document.getElementById("form-assign");
-  if (assignForm) {
-    assignForm.addEventListener("submit", function (e) {
-      e.preventDefault();
-      postAdminJSON("/api/atur/assign", {
-        place_slug: document.getElementById("assign-place-input").value,
-        room_number: document.getElementById("assign-room-input").value,
-        tenant_name: document.getElementById("assign-tenant-name").value.trim(),
-        phone: document.getElementById("assign-phone").value.trim(),
-        due_day: parseInt(document.getElementById("assign-due-day").value, 10)
-      }, assignDialog);
-    });
-  }
-
-  var vacateForm = document.getElementById("form-vacate");
-  if (vacateForm) {
-    vacateForm.addEventListener("submit", function (e) {
-      e.preventDefault();
-      postAdminJSON("/api/atur/vacate", {
-        place_slug: document.getElementById("vacate-place-input").value,
-        room_number: document.getElementById("vacate-room-input").value
-      }, vacateDialog);
-    });
-  }
-
-  var priceForm = document.getElementById("form-price");
-  if (priceForm) {
-    priceForm.addEventListener("submit", function (e) {
-      e.preventDefault();
-      postAdminJSON("/api/atur/price", {
-        place_slug: document.getElementById("price-place-input").value,
-        room_number: document.getElementById("price-room-input").value,
-        monthly_price: parseInt(document.getElementById("price-amount").value, 10)
-      }, priceDialog);
-    });
-  }
-
-  // Screen 4: Super Admin user & dynamic role permission management.
-  var userNotice = document.getElementById("user-notice");
-  function showUserNotice(msg, isError) {
-    if (!userNotice) return;
-    userNotice.textContent = msg;
-    userNotice.className = "alert " + (isError ? "alert--error" : "alert--success");
-    userNotice.classList.remove("hidden");
-  }
-
-  function postUserJSON(url, payload, dialog) {
-    clearDialogError(dialog);
-    return fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    })
-      .then(parseResponse)
-      .then(function (res) {
-        if (!res.ok) {
-          var msg = res.body.error || "Gagal menyimpan data pengguna.";
-          if (!showDialogError(dialog, msg)) showUserNotice(msg, true);
-          return;
-        }
-        if (dialog) dialog.close();
-        window.location.reload();
+        if (!showDialogError(dialog, msg)) notice(msg, true);
+        return false;
       })
-      .catch(function () {
-        var msg = "Koneksi terputus. Cek internet lalu coba lagi.";
-        if (!showDialogError(dialog, msg)) showUserNotice(msg, true);
+      .finally(function () {
+        setFormLoading(form, false);
       });
-  }
-
-  var selfPassDlg = document.getElementById("dialog-self-password");
-  var createUserDlg = document.getElementById("dialog-create-user");
-  var editUserDlg = document.getElementById("dialog-edit-user");
-  var deleteUserDlg = document.getElementById("dialog-delete-user");
-  bindDialogClose(selfPassDlg);
-  bindDialogClose(createUserDlg);
-  bindDialogClose(editUserDlg);
-  bindDialogClose(deleteUserDlg);
-
-  var openSelfPassBtn = document.getElementById("btn-open-self-password");
-  if (openSelfPassBtn && selfPassDlg) {
-    openSelfPassBtn.addEventListener("click", function () {
-      document.getElementById("form-self-password").reset();
-      selfPassDlg.showModal();
-    });
-  }
-
-  var selfPassForm = document.getElementById("form-self-password");
-  if (selfPassForm) {
-    selfPassForm.addEventListener("submit", function (e) {
-      e.preventDefault();
-      var cur = document.getElementById("self-current-pass").value;
-      var next = document.getElementById("self-new-pass").value;
-      var confirm = document.getElementById("self-confirm-pass").value;
-      if (next !== confirm) {
-        showDialogError(selfPassDlg, "Konfirmasi kata sandi baru tidak sama.");
-        return;
-      }
-      clearDialogError(selfPassDlg);
-      fetch("/api/atur/me/password", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ current_password: cur, new_password: next })
-      })
-        .then(parseResponse)
-        .then(function (res) {
-          if (!res.ok) {
-            showDialogError(selfPassDlg, res.body.error || "Gagal mengganti kata sandi.");
-            return;
-          }
-          selfPassDlg.close();
-          showUserNotice("Kata sandi Super Admin berhasil diperbarui.", false);
-        })
-        .catch(function () {
-          showDialogError(selfPassDlg, "Koneksi terputus. Coba lagi.");
-        });
-    });
-  }
-
-  var openCreateBtn = document.getElementById("btn-open-create-user");
-  if (openCreateBtn && createUserDlg) {
-    openCreateBtn.addEventListener("click", function () {
-      document.getElementById("form-create-user").reset();
-      document.getElementById("new-role-name").value = "pic";
-      createUserDlg.showModal();
-    });
-  }
-
-  var rolePreset = document.getElementById("new-role-preset");
-  if (rolePreset) {
-    rolePreset.addEventListener("change", function () {
-      var val = rolePreset.value;
-      var roleInput = document.getElementById("new-role-name");
-      var boxes = document.querySelectorAll('#form-create-user input[name="perms"]');
-      if (val === "pic") {
-        roleInput.value = "pic";
-        boxes.forEach(function (b) {
-          b.checked = b.value === "dashboard.view" || b.value === "room.manage";
-        });
-      } else if (val === "viewer") {
-        roleInput.value = "viewer";
-        boxes.forEach(function (b) {
-          b.checked = b.value === "dashboard.view";
-        });
-      } else {
-        roleInput.value = "";
-        roleInput.focus();
-      }
-    });
-  }
-
-  var createUserForm = document.getElementById("form-create-user");
-  if (createUserForm) {
-    createUserForm.addEventListener("submit", function (e) {
-      e.preventDefault();
-      var perms = [];
-      createUserForm.querySelectorAll('input[name="perms"]:checked').forEach(function (b) {
-        perms.push(b.value);
-      });
-      postUserJSON("/api/atur/users", {
-        username: document.getElementById("new-username").value.trim(),
-        password: document.getElementById("new-password").value,
-        role: document.getElementById("new-role-name").value.trim(),
-        place_slug: document.getElementById("new-user-place").value,
-        default_view: document.getElementById("new-user-view").value,
-        permissions: perms
-      }, createUserDlg);
-    });
-  }
-
-  document.querySelectorAll("[data-open-edit-user]").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var id = btn.getAttribute("data-open-edit-user");
-      var uname = btn.getAttribute("data-username");
-      var role = btn.getAttribute("data-role");
-      var place = btn.getAttribute("data-place") || "tempat-1";
-      var view = btn.getAttribute("data-view") || "kamar";
-      var active = btn.getAttribute("data-active") === "true";
-      var perms = (btn.getAttribute("data-perms") || "").split(",").filter(Boolean);
-
-      document.getElementById("edit-user-title").textContent = "Atur Akses & Sandi · " + uname;
-      document.getElementById("edit-user-id").value = id;
-      document.getElementById("edit-role-name").value = role;
-      document.getElementById("edit-user-place").value = place;
-      document.getElementById("edit-user-view").value = view;
-      document.getElementById("edit-user-active").checked = active;
-      document.getElementById("edit-user-password").value = "";
-      document.querySelectorAll('#form-edit-user input[name="edit_perms"]').forEach(function (b) {
-        b.checked = perms.indexOf(b.value) !== -1;
-      });
-      editUserDlg.showModal();
-    });
-  });
-
-  var editUserForm = document.getElementById("form-edit-user");
-  if (editUserForm) {
-    editUserForm.addEventListener("submit", function (e) {
-      e.preventDefault();
-      var perms = [];
-      editUserForm.querySelectorAll('input[name="edit_perms"]:checked').forEach(function (b) {
-        perms.push(b.value);
-      });
-      postUserJSON("/api/atur/users/update", {
-        id: parseInt(document.getElementById("edit-user-id").value, 10),
-        role: document.getElementById("edit-role-name").value.trim(),
-        place_slug: document.getElementById("edit-user-place").value,
-        default_view: document.getElementById("edit-user-view").value,
-        permissions: perms,
-        is_active: document.getElementById("edit-user-active").checked,
-        password: document.getElementById("edit-user-password").value
-      }, editUserDlg);
-    });
-  }
-
-  document.querySelectorAll("[data-open-delete-user]").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var id = btn.getAttribute("data-open-delete-user");
-      var uname = btn.getAttribute("data-username");
-      document.getElementById("delete-user-id").value = id;
-      document.getElementById("delete-user-text").textContent =
-        "Yakin mau hapus pengguna \"" + uname + "\"? Akun ini tidak akan bisa login lagi.";
-      deleteUserDlg.showModal();
-    });
-  });
-
-  var deleteUserForm = document.getElementById("form-delete-user");
-  if (deleteUserForm) {
-    deleteUserForm.addEventListener("submit", function (e) {
-      e.preventDefault();
-      postUserJSON("/api/atur/users/delete", {
-        id: parseInt(document.getElementById("delete-user-id").value, 10)
-      }, deleteUserDlg);
-    });
   }
 
   // Shared Admin Hamburger Menu Drawer.
@@ -818,16 +533,570 @@
     });
   }
 
-  // Super Admin Bank Accounts CRUD (/atur/bank).
-  var bankNotice = document.getElementById("bank-notice");
-  function showBankNotice(msg, isError) {
-    if (!bankNotice) return;
-    bankNotice.textContent = msg;
-    bankNotice.className = "alert " + (isError ? "alert--error" : "alert--success");
-    bankNotice.classList.remove("hidden");
+  // Self-service password change (available to any authenticated user).
+  var selfPassDlg = document.getElementById("dialog-self-password");
+  bindDialogClose(selfPassDlg);
+  var openSelfPassBtn = document.getElementById("btn-open-self-password");
+  if (openSelfPassBtn && selfPassDlg) {
+    openSelfPassBtn.addEventListener("click", function () {
+      if (menuDrawer && menuDrawer.open) menuDrawer.close();
+      var form = document.getElementById("form-self-password");
+      if (form) form.reset();
+      clearDialogError(selfPassDlg);
+      selfPassDlg.showModal();
+    });
   }
+  var selfPassForm = document.getElementById("form-self-password");
+  if (selfPassForm) {
+    selfPassForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var cur = document.getElementById("self-current-pass").value;
+      var next = document.getElementById("self-new-pass").value;
+      var confirm = document.getElementById("self-confirm-pass").value;
+      if (next !== confirm) {
+        showDialogError(selfPassDlg, "Konfirmasi kata sandi baru tidak sama.");
+        return;
+      }
+      var noticeFn = document.getElementById("user-notice")
+        ? showUserNotice
+        : (document.getElementById("place-notice") ? showPlaceNotice : showAdminNotice);
+      postJSON("/api/atur/password", { current_password: cur, new_password: next }, {
+        dialog: selfPassDlg,
+        form: selfPassForm,
+        notice: noticeFn,
+        fallbackError: "Gagal mengganti kata sandi.",
+        onSuccess: function () {
+          noticeFn("Kata sandi berhasil diperbarui.", false);
+        }
+      });
+    });
+  }
+
+  // Admin verification queue (approve / reject with note / delete proofs).
+  document.querySelectorAll("[data-approve-proof]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var id = parseInt(btn.getAttribute("data-approve-proof"), 10);
+      btn.disabled = true;
+      fetch("/api/atur/proofs/approve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: id })
+      })
+        .then(parseResponse)
+        .then(function (res) {
+          if (!res.ok) {
+            showVerifyNotice(res.body.error || "Gagal mengonfirmasi pembayaran.", true);
+            btn.disabled = false;
+            return;
+          }
+          window.location.reload();
+        })
+        .catch(function () {
+          showVerifyNotice("Koneksi terputus.", true);
+          btn.disabled = false;
+        });
+    });
+  });
+
+  var rejectProofDlg = document.getElementById("dialog-reject-proof");
+  var deleteProofDlg = document.getElementById("dialog-delete-proof");
+  bindDialogClose(rejectProofDlg);
+  bindDialogClose(deleteProofDlg);
+
+  document.querySelectorAll("[data-open-reject-proof]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!rejectProofDlg) return;
+      clearDialogError(rejectProofDlg);
+      var id = btn.getAttribute("data-open-reject-proof");
+      var label = btn.getAttribute("data-proof-label") || "bukti ini";
+      document.getElementById("reject-proof-id").value = id;
+      document.getElementById("reject-proof-note").value = "";
+      document.getElementById("reject-proof-text").textContent = "Tolak bukti pembayaran untuk " + label + "?";
+      rejectProofDlg.showModal();
+    });
+  });
+
+  var rejectProofForm = document.getElementById("form-reject-proof");
+  if (rejectProofForm) {
+    rejectProofForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      postJSON("/api/atur/proofs/reject", {
+        id: parseInt(document.getElementById("reject-proof-id").value, 10),
+        note: document.getElementById("reject-proof-note").value.trim()
+      }, {
+        dialog: rejectProofDlg,
+        form: rejectProofForm,
+        notice: showVerifyNotice,
+        fallbackError: "Gagal menolak bukti pembayaran."
+      });
+    });
+  }
+
+  document.querySelectorAll("[data-open-delete-proof]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!deleteProofDlg) return;
+      clearDialogError(deleteProofDlg);
+      var id = btn.getAttribute("data-open-delete-proof");
+      var label = btn.getAttribute("data-proof-label") || "bukti ini";
+      document.getElementById("delete-proof-id").value = id;
+      document.getElementById("delete-proof-text").textContent =
+        "Yakin mau hapus permanen bukti pembayaran untuk " + label + "?";
+      deleteProofDlg.showModal();
+    });
+  });
+
+  var deleteProofForm = document.getElementById("form-delete-proof");
+  if (deleteProofForm) {
+    deleteProofForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      postJSON("/api/atur/proofs/delete", {
+        id: parseInt(document.getElementById("delete-proof-id").value, 10)
+      }, {
+        dialog: deleteProofDlg,
+        form: deleteProofForm,
+        notice: showVerifyNotice,
+        fallbackError: "Gagal menghapus bukti pembayaran."
+      });
+    });
+  }
+
+  // Screen 3: Admin room, tenant, price & invoice dialogs.
+  var createRoomDlg = document.getElementById("dialog-create-room");
+  var editRoomDlg = document.getElementById("dialog-edit-room");
+  var assignDialog = document.getElementById("dialog-assign");
+  var editTenantDlg = document.getElementById("dialog-edit-tenant");
+  var vacateDialog = document.getElementById("dialog-vacate");
+  var priceDialog = document.getElementById("dialog-price");
+  bindDialogClose(createRoomDlg);
+  bindDialogClose(editRoomDlg);
+  bindDialogClose(assignDialog);
+  bindDialogClose(editTenantDlg);
+  bindDialogClose(vacateDialog);
+  bindDialogClose(priceDialog);
+
+  var openRoomBtn = document.getElementById("btn-open-create-room");
+  if (openRoomBtn && createRoomDlg) {
+    openRoomBtn.addEventListener("click", function () {
+      clearDialogError(createRoomDlg);
+      document.getElementById("form-create-room").reset();
+      document.getElementById("new-room-place").value = getActivePlace(openRoomBtn);
+      createRoomDlg.showModal();
+    });
+  }
+  var createRoomForm = document.getElementById("form-create-room");
+  if (createRoomForm) {
+    createRoomForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      postJSON("/api/atur/rooms", {
+        place_slug: document.getElementById("new-room-place").value,
+        room_number: document.getElementById("new-room-number").value.trim(),
+        floor: parseInt(document.getElementById("new-room-floor").value, 10),
+        monthly_price: parseInt(document.getElementById("new-room-price").value, 10),
+        due_day: parseInt(document.getElementById("new-room-due").value, 10)
+      }, { dialog: createRoomDlg, form: createRoomForm, fallbackError: "Gagal menambah kamar." });
+    });
+  }
+
+  document.querySelectorAll("[data-open-edit-room]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!editRoomDlg) return;
+      clearDialogError(editRoomDlg);
+      var room = btn.getAttribute("data-open-edit-room");
+      document.getElementById("edit-room-title").textContent = "Edit Kamar " + room;
+      document.getElementById("edit-room-place").value = getActivePlace(btn);
+      document.getElementById("edit-room-old-number").value = room;
+      document.getElementById("edit-room-number").value = room;
+      document.getElementById("edit-room-floor").value = btn.getAttribute("data-floor") || "1";
+      document.getElementById("edit-room-price").value = btn.getAttribute("data-price") || "";
+      document.getElementById("edit-room-due").value = btn.getAttribute("data-due-day") || "5";
+      editRoomDlg.showModal();
+    });
+  });
+
+  var editRoomForm = document.getElementById("form-edit-room");
+  if (editRoomForm) {
+    editRoomForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      postJSON("/api/atur/rooms/update", {
+        place_slug: document.getElementById("edit-room-place").value,
+        old_room_number: document.getElementById("edit-room-old-number").value,
+        room_number: document.getElementById("edit-room-number").value.trim(),
+        floor: parseInt(document.getElementById("edit-room-floor").value, 10),
+        monthly_price: parseInt(document.getElementById("edit-room-price").value, 10),
+        due_day: parseInt(document.getElementById("edit-room-due").value, 10)
+      }, { dialog: editRoomDlg, form: editRoomForm, fallbackError: "Gagal mengubah data kamar." });
+    });
+  }
+
+  document.querySelectorAll("[data-delete-room]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var room = btn.getAttribute("data-delete-room");
+      var place = getActivePlace(btn);
+      if (!window.confirm("Yakin mau hapus Kamar " + room + "?")) return;
+      btn.disabled = true;
+      postJSON("/api/atur/rooms/delete", { place_slug: place, room_number: room }, {
+        fallbackError: "Gagal menghapus kamar."
+      }).then(function (ok) {
+        if (!ok) btn.disabled = false;
+      });
+    });
+  });
+
+  document.querySelectorAll("[data-open-assign]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!assignDialog) return;
+      clearDialogError(assignDialog);
+      var room = btn.getAttribute("data-open-assign");
+      document.getElementById("assign-room-title").textContent = "Isi Kamar " + room;
+      document.getElementById("assign-place-input").value = getActivePlace(btn);
+      document.getElementById("assign-room-input").value = room;
+      document.getElementById("assign-tenant-name").value = "";
+      document.getElementById("assign-phone").value = "";
+      document.getElementById("assign-due-day").value = btn.getAttribute("data-due-day") || "5";
+      assignDialog.showModal();
+    });
+  });
+
+  var assignForm = document.getElementById("form-assign");
+  if (assignForm) {
+    assignForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      postJSON("/api/atur/assign", {
+        place_slug: document.getElementById("assign-place-input").value,
+        room_number: document.getElementById("assign-room-input").value,
+        tenant_name: document.getElementById("assign-tenant-name").value.trim(),
+        phone: document.getElementById("assign-phone").value.trim(),
+        due_day: parseInt(document.getElementById("assign-due-day").value, 10)
+      }, { dialog: assignDialog, form: assignForm, fallbackError: "Gagal menyimpan penghuni." });
+    });
+  }
+
+  document.querySelectorAll("[data-open-edit-tenant]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!editTenantDlg) return;
+      clearDialogError(editTenantDlg);
+      var room = btn.getAttribute("data-open-edit-tenant");
+      document.getElementById("edit-tenant-title").textContent = "Edit Penghuni Kamar " + room;
+      document.getElementById("edit-tenant-place").value = getActivePlace(btn);
+      document.getElementById("edit-tenant-room").value = room;
+      document.getElementById("edit-tenant-name").value = btn.getAttribute("data-tenant-name") || "";
+      document.getElementById("edit-tenant-due").value = btn.getAttribute("data-due-day") || "5";
+      document.getElementById("edit-tenant-phone").value = "";
+      editTenantDlg.showModal();
+    });
+  });
+
+  var editTenantForm = document.getElementById("form-edit-tenant");
+  if (editTenantForm) {
+    editTenantForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      postJSON("/api/atur/tenant/update", {
+        place_slug: document.getElementById("edit-tenant-place").value,
+        room_number: document.getElementById("edit-tenant-room").value,
+        tenant_name: document.getElementById("edit-tenant-name").value.trim(),
+        due_day: parseInt(document.getElementById("edit-tenant-due").value, 10),
+        phone: document.getElementById("edit-tenant-phone").value.trim()
+      }, { dialog: editTenantDlg, form: editTenantForm, fallbackError: "Gagal mengubah data penghuni." });
+    });
+  }
+
+  document.querySelectorAll("[data-open-vacate]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!vacateDialog) return;
+      clearDialogError(vacateDialog);
+      var room = btn.getAttribute("data-open-vacate");
+      document.getElementById("vacate-place-input").value = getActivePlace(btn);
+      document.getElementById("vacate-room-input").value = room;
+      document.getElementById("vacate-confirm-text").textContent =
+        "Yakin mau kosongkan Kamar " + room + "? Data penghuni lama bakal dihapus dari kamar ini.";
+      vacateDialog.showModal();
+    });
+  });
+
+  var vacateForm = document.getElementById("form-vacate");
+  if (vacateForm) {
+    vacateForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      postJSON("/api/atur/vacate", {
+        place_slug: document.getElementById("vacate-place-input").value,
+        room_number: document.getElementById("vacate-room-input").value
+      }, { dialog: vacateDialog, form: vacateForm, fallbackError: "Gagal mengosongkan kamar." });
+    });
+  }
+
+  document.querySelectorAll("[data-open-price]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!priceDialog) return;
+      clearDialogError(priceDialog);
+      var room = btn.getAttribute("data-open-price");
+      document.getElementById("price-room-title").textContent = "Ubah Harga Kamar " + room;
+      document.getElementById("price-place-input").value = getActivePlace(btn);
+      document.getElementById("price-room-input").value = room;
+      document.getElementById("price-amount").value = btn.getAttribute("data-price") || "";
+      priceDialog.showModal();
+    });
+  });
+
+  var priceForm = document.getElementById("form-price");
+  if (priceForm) {
+    priceForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      postJSON("/api/atur/price", {
+        place_slug: document.getElementById("price-place-input").value,
+        room_number: document.getElementById("price-room-input").value,
+        monthly_price: parseInt(document.getElementById("price-amount").value, 10)
+      }, { dialog: priceDialog, form: priceForm, fallbackError: "Gagal mengubah harga kamar." });
+    });
+  }
+
+  document.querySelectorAll("[data-toggle-invoice-status]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var nextStatus = btn.getAttribute("data-toggle-invoice-status");
+      var room = btn.getAttribute("data-room");
+      var place = getActivePlace(btn);
+      var label = nextStatus === "PAID" ? "LUNAS" : "BELUM BAYAR";
+      if (!window.confirm("Ubah status tagihan bulan ini untuk Kamar " + room + " menjadi " + label + "?")) return;
+      btn.disabled = true;
+      postJSON("/api/atur/invoice/status", {
+        place_slug: place,
+        room_number: room,
+        status: nextStatus
+      }, { fallbackError: "Gagal mengubah status tagihan." }).then(function (ok) {
+        if (!ok) btn.disabled = false;
+      });
+    });
+  });
+
+  // Screen 4: Hierarchical Roles & Users management (/atur/users).
+  var createUserDlg = document.getElementById("dialog-create-user");
+  var editUserDlg = document.getElementById("dialog-edit-user");
+  var deleteUserDlg = document.getElementById("dialog-delete-user");
+  var createRoleDlg = document.getElementById("dialog-create-role");
+  var editRoleDlg = document.getElementById("dialog-edit-role");
+  var deleteRoleDlg = document.getElementById("dialog-delete-role");
+  bindDialogClose(createUserDlg);
+  bindDialogClose(editUserDlg);
+  bindDialogClose(deleteUserDlg);
+  bindDialogClose(createRoleDlg);
+  bindDialogClose(editRoleDlg);
+  bindDialogClose(deleteRoleDlg);
+
+  function syncRolePermissions(selectEl, checkboxSelector) {
+    if (!selectEl) return;
+    var opt = selectEl.options[selectEl.selectedIndex];
+    if (!opt) return;
+    var perms = (opt.getAttribute("data-role-perms") || "").split(",").filter(Boolean);
+    document.querySelectorAll(checkboxSelector).forEach(function (box) {
+      box.checked = perms.indexOf(box.value) !== -1;
+    });
+  }
+
+  var newUserRoleSelect = document.getElementById("new-user-role");
+  if (newUserRoleSelect) {
+    newUserRoleSelect.addEventListener("change", function () {
+      syncRolePermissions(newUserRoleSelect, '#form-create-user input[name="perms"]');
+    });
+  }
+  var editUserRoleSelect = document.getElementById("edit-user-role");
+  if (editUserRoleSelect) {
+    editUserRoleSelect.addEventListener("change", function () {
+      syncRolePermissions(editUserRoleSelect, '#form-edit-user input[name="edit_perms"]');
+    });
+  }
+
+  var openCreateBtn = document.getElementById("btn-open-create-user");
+  if (openCreateBtn && createUserDlg) {
+    openCreateBtn.addEventListener("click", function () {
+      clearDialogError(createUserDlg);
+      document.getElementById("form-create-user").reset();
+      syncRolePermissions(newUserRoleSelect, '#form-create-user input[name="perms"]');
+      createUserDlg.showModal();
+    });
+  }
+
+  var createUserForm = document.getElementById("form-create-user");
+  if (createUserForm) {
+    createUserForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var perms = [];
+      createUserForm.querySelectorAll('input[name="perms"]:checked').forEach(function (b) {
+        perms.push(b.value);
+      });
+      postJSON("/api/atur/users", {
+        username: document.getElementById("new-username").value.trim(),
+        password: document.getElementById("new-password").value,
+        role: document.getElementById("new-user-role").value,
+        place_slug: document.getElementById("new-user-place").value,
+        default_view: document.getElementById("new-user-view").value,
+        permissions: perms
+      }, { dialog: createUserDlg, form: createUserForm, notice: showUserNotice, fallbackError: "Gagal menambah pengguna." });
+    });
+  }
+
+  document.querySelectorAll("[data-open-edit-user]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!editUserDlg) return;
+      clearDialogError(editUserDlg);
+      var id = btn.getAttribute("data-open-edit-user");
+      var uname = btn.getAttribute("data-username");
+      var role = btn.getAttribute("data-role");
+      var place = btn.getAttribute("data-place") || "";
+      var view = btn.getAttribute("data-view") || "kamar";
+      var active = btn.getAttribute("data-active") === "true";
+      var perms = (btn.getAttribute("data-perms") || "").split(",").filter(Boolean);
+
+      document.getElementById("edit-user-title").textContent = "Atur Akses & Sandi · " + uname;
+      document.getElementById("edit-user-id").value = id;
+      document.getElementById("edit-user-role").value = role;
+      document.getElementById("edit-user-place").value = place;
+      document.getElementById("edit-user-view").value = view;
+      document.getElementById("edit-user-active").checked = active;
+      document.getElementById("edit-user-password").value = "";
+      document.querySelectorAll('#form-edit-user input[name="edit_perms"]').forEach(function (b) {
+        b.checked = perms.indexOf(b.value) !== -1;
+      });
+      editUserDlg.showModal();
+    });
+  });
+
+  var editUserForm = document.getElementById("form-edit-user");
+  if (editUserForm) {
+    editUserForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var perms = [];
+      editUserForm.querySelectorAll('input[name="edit_perms"]:checked').forEach(function (b) {
+        perms.push(b.value);
+      });
+      postJSON("/api/atur/users/update", {
+        id: parseInt(document.getElementById("edit-user-id").value, 10),
+        role: document.getElementById("edit-user-role").value,
+        place_slug: document.getElementById("edit-user-place").value,
+        default_view: document.getElementById("edit-user-view").value,
+        permissions: perms,
+        is_active: document.getElementById("edit-user-active").checked,
+        password: document.getElementById("edit-user-password").value
+      }, { dialog: editUserDlg, form: editUserForm, notice: showUserNotice, fallbackError: "Gagal menyimpan data pengguna." });
+    });
+  }
+
+  document.querySelectorAll("[data-open-delete-user]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!deleteUserDlg) return;
+      clearDialogError(deleteUserDlg);
+      var id = btn.getAttribute("data-open-delete-user");
+      var uname = btn.getAttribute("data-username");
+      document.getElementById("delete-user-id").value = id;
+      document.getElementById("delete-user-text").textContent =
+        "Yakin mau hapus pengguna \"" + uname + "\"? Akun ini tidak akan bisa login lagi.";
+      deleteUserDlg.showModal();
+    });
+  });
+
+  var deleteUserForm = document.getElementById("form-delete-user");
+  if (deleteUserForm) {
+    deleteUserForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      postJSON("/api/atur/users/delete", {
+        id: parseInt(document.getElementById("delete-user-id").value, 10)
+      }, { dialog: deleteUserDlg, form: deleteUserForm, notice: showUserNotice, fallbackError: "Gagal menghapus pengguna." });
+    });
+  }
+
+  // Role CRUD modals.
+  var openCreateRoleBtn = document.getElementById("btn-open-create-role");
+  if (openCreateRoleBtn && createRoleDlg) {
+    openCreateRoleBtn.addEventListener("click", function () {
+      clearDialogError(createRoleDlg);
+      document.getElementById("form-create-role").reset();
+      createRoleDlg.showModal();
+    });
+  }
+
+  var createRoleForm = document.getElementById("form-create-role");
+  if (createRoleForm) {
+    createRoleForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var perms = [];
+      createRoleForm.querySelectorAll('input[name="create_role_perms"]:checked').forEach(function (b) {
+        perms.push(b.value);
+      });
+      postJSON("/api/atur/roles", {
+        slug: document.getElementById("new-role-slug").value.trim().toLowerCase(),
+        name: document.getElementById("new-role-label").value.trim(),
+        tier: parseInt(document.getElementById("new-role-tier").value, 10),
+        permissions: perms
+      }, { dialog: createRoleDlg, form: createRoleForm, notice: showUserNotice, fallbackError: "Gagal menambah role." });
+    });
+  }
+
+  document.querySelectorAll("[data-open-edit-role]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!editRoleDlg) return;
+      clearDialogError(editRoleDlg);
+      var slug = btn.getAttribute("data-open-edit-role");
+      var name = btn.getAttribute("data-role-name") || "";
+      var tier = btn.getAttribute("data-role-tier") || "25";
+      var perms = (btn.getAttribute("data-role-perms") || "").split(",").filter(Boolean);
+
+      document.getElementById("edit-role-title").textContent = "Edit Role · " + name;
+      document.getElementById("edit-role-slug").value = slug;
+      document.getElementById("edit-role-label").value = name;
+      document.getElementById("edit-role-tier").value = tier;
+      document.querySelectorAll('#form-edit-role input[name="edit_role_perms"]').forEach(function (b) {
+        b.checked = perms.indexOf(b.value) !== -1;
+      });
+      editRoleDlg.showModal();
+    });
+  });
+
+  var editRoleForm = document.getElementById("form-edit-role");
+  if (editRoleForm) {
+    editRoleForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var perms = [];
+      editRoleForm.querySelectorAll('input[name="edit_role_perms"]:checked').forEach(function (b) {
+        perms.push(b.value);
+      });
+      postJSON("/api/atur/roles/update", {
+        slug: document.getElementById("edit-role-slug").value,
+        name: document.getElementById("edit-role-label").value.trim(),
+        tier: parseInt(document.getElementById("edit-role-tier").value, 10),
+        permissions: perms
+      }, { dialog: editRoleDlg, form: editRoleForm, notice: showUserNotice, fallbackError: "Gagal mengubah role." });
+    });
+  }
+
+  document.querySelectorAll("[data-open-delete-role]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!deleteRoleDlg) return;
+      clearDialogError(deleteRoleDlg);
+      var slug = btn.getAttribute("data-open-delete-role");
+      var name = btn.getAttribute("data-role-name") || slug;
+      document.getElementById("delete-role-slug").value = slug;
+      document.getElementById("delete-role-text").textContent =
+        "Yakin mau hapus role \"" + name + "\"? Pengguna yang memakai role ini akan dipindahkan ke Normal User.";
+      deleteRoleDlg.showModal();
+    });
+  });
+
+  var deleteRoleForm = document.getElementById("form-delete-role");
+  if (deleteRoleForm) {
+    deleteRoleForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      postJSON("/api/atur/roles/delete", {
+        slug: document.getElementById("delete-role-slug").value
+      }, { dialog: deleteRoleDlg, form: deleteRoleForm, notice: showUserNotice, fallbackError: "Gagal menghapus role." });
+    });
+  }
+
+  // Bank Accounts CRUD (/atur/bank).
   var createBankDlg = document.getElementById("dialog-create-bank");
+  var editBankDlg = document.getElementById("dialog-edit-bank");
+  var deleteBankDlg = document.getElementById("dialog-delete-bank");
   bindDialogClose(createBankDlg);
+  bindDialogClose(editBankDlg);
+  bindDialogClose(deleteBankDlg);
+
   var openBankBtn = document.getElementById("btn-open-create-bank");
   if (openBankBtn && createBankDlg) {
     openBankBtn.addEventListener("click", function () {
@@ -840,87 +1109,94 @@
   if (createBankForm) {
     createBankForm.addEventListener("submit", function (e) {
       e.preventDefault();
-      clearDialogError(createBankDlg);
-      fetch("/api/atur/bank", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          bank_name: document.getElementById("bank-name").value.trim(),
-          account_number: document.getElementById("bank-number").value.trim(),
-          account_holder: document.getElementById("bank-holder").value.trim(),
-          make_active: document.getElementById("bank-make-active").checked
-        })
-      })
-        .then(parseResponse)
-        .then(function (res) {
-          if (!res.ok) {
-            showDialogError(createBankDlg, res.body.error || "Gagal menyimpan rekening.");
-            return;
-          }
-          createBankDlg.close();
-          window.location.reload();
-        })
-        .catch(function () {
-          showDialogError(createBankDlg, "Koneksi terputus. Coba lagi.");
-        });
+      postJSON("/api/atur/bank", {
+        bank_name: document.getElementById("bank-name").value.trim(),
+        account_number: document.getElementById("bank-number").value.trim(),
+        account_holder: document.getElementById("bank-holder").value.trim(),
+        make_active: document.getElementById("bank-make-active").checked
+      }, { dialog: createBankDlg, form: createBankForm, notice: showBankNotice, fallbackError: "Gagal menyimpan rekening." });
     });
   }
-  document.querySelectorAll("[data-activate-bank]").forEach(function (btn) {
+
+  document.querySelectorAll("[data-open-edit-bank]").forEach(function (btn) {
     btn.addEventListener("click", function () {
-      btn.disabled = true;
-      fetch("/api/atur/bank/activate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: parseInt(btn.getAttribute("data-activate-bank"), 10) })
-      })
-        .then(parseResponse)
-        .then(function (res) {
-          if (!res.ok) {
-            showBankNotice(res.body.error || "Gagal mengaktifkan rekening.", true);
-            btn.disabled = false;
-            return;
-          }
-          window.location.reload();
-        })
-        .catch(function () {
-          showBankNotice("Koneksi terputus.", true);
-          btn.disabled = false;
-        });
-    });
-  });
-  document.querySelectorAll("[data-delete-bank]").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var label = btn.getAttribute("data-bank-label") || "rekening ini";
-      if (!window.confirm("Yakin mau hapus " + label + "?")) return;
-      btn.disabled = true;
-      fetch("/api/atur/bank/delete", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: parseInt(btn.getAttribute("data-delete-bank"), 10) })
-      })
-        .then(parseResponse)
-        .then(function (res) {
-          if (!res.ok) {
-            showBankNotice(res.body.error || "Gagal menghapus rekening.", true);
-            btn.disabled = false;
-            return;
-          }
-          window.location.reload();
-        })
-        .catch(function () {
-          showBankNotice("Koneksi terputus.", true);
-          btn.disabled = false;
-        });
+      if (!editBankDlg) return;
+      clearDialogError(editBankDlg);
+      var id = btn.getAttribute("data-open-edit-bank");
+      var name = btn.getAttribute("data-bank-name") || "";
+      var holder = btn.getAttribute("data-bank-holder") || "";
+      var masked = btn.getAttribute("data-bank-masked") || "";
+      document.getElementById("edit-bank-id").value = id;
+      document.getElementById("edit-bank-name").value = name;
+      document.getElementById("edit-bank-holder").value = holder;
+      document.getElementById("edit-bank-number").value = "";
+      var helper = document.getElementById("edit-bank-masked-helper");
+      if (helper) {
+        helper.textContent = masked
+          ? "Nomor saat ini: " + masked + ". Kosongkan jika tidak ingin mengganti nomor rekening."
+          : "Kosongkan jika tidak ingin mengganti nomor rekening.";
+      }
+      editBankDlg.showModal();
     });
   });
 
-  // Super Admin Places & Rooms CRUD.
+  var editBankForm = document.getElementById("form-edit-bank");
+  if (editBankForm) {
+    editBankForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      postJSON("/api/atur/bank/update", {
+        id: parseInt(document.getElementById("edit-bank-id").value, 10),
+        bank_name: document.getElementById("edit-bank-name").value.trim(),
+        account_number: document.getElementById("edit-bank-number").value.trim(),
+        account_holder: document.getElementById("edit-bank-holder").value.trim()
+      }, { dialog: editBankDlg, form: editBankForm, notice: showBankNotice, fallbackError: "Gagal mengubah rekening." });
+    });
+  }
+
+  document.querySelectorAll("[data-activate-bank]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      btn.disabled = true;
+      postJSON("/api/atur/bank/activate", {
+        id: parseInt(btn.getAttribute("data-activate-bank"), 10)
+      }, { notice: showBankNotice, fallbackError: "Gagal mengaktifkan rekening." }).then(function (ok) {
+        if (!ok) btn.disabled = false;
+      });
+    });
+  });
+
+  document.querySelectorAll("[data-delete-bank]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var id = btn.getAttribute("data-delete-bank");
+      var label = btn.getAttribute("data-bank-label") || "rekening ini";
+      if (deleteBankDlg) {
+        clearDialogError(deleteBankDlg);
+        document.getElementById("delete-bank-id").value = id;
+        document.getElementById("delete-bank-text").textContent = "Yakin mau hapus rekening " + label + "?";
+        deleteBankDlg.showModal();
+      } else {
+        if (!window.confirm("Yakin mau hapus " + label + "?")) return;
+        postJSON("/api/atur/bank/delete", { id: parseInt(id, 10) }, { notice: showBankNotice, fallbackError: "Gagal menghapus rekening." });
+      }
+    });
+  });
+
+  var deleteBankForm = document.getElementById("form-delete-bank");
+  if (deleteBankForm) {
+    deleteBankForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      postJSON("/api/atur/bank/delete", {
+        id: parseInt(document.getElementById("delete-bank-id").value, 10)
+      }, { dialog: deleteBankDlg, form: deleteBankForm, notice: showBankNotice, fallbackError: "Gagal menghapus rekening." });
+    });
+  }
+
+  // Places CRUD (/atur).
   var createPlaceDlg = document.getElementById("dialog-create-place");
   var editPlaceDlg = document.getElementById("dialog-edit-place");
-  var createRoomDlg = document.getElementById("dialog-create-room");
+  var deletePlaceDlg = document.getElementById("dialog-delete-place");
   bindDialogClose(createPlaceDlg);
   bindDialogClose(editPlaceDlg);
-  bindDialogClose(createRoomDlg);
+  bindDialogClose(deletePlaceDlg);
 
   var openPlaceBtn = document.getElementById("btn-open-create-place");
   if (openPlaceBtn && createPlaceDlg) {
@@ -934,104 +1210,58 @@
   if (createPlaceForm) {
     createPlaceForm.addEventListener("submit", function (e) {
       e.preventDefault();
-      clearDialogError(createPlaceDlg);
-      fetch("/api/atur/places", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: document.getElementById("place-name-input").value.trim(),
-          slug: document.getElementById("place-slug-input").value.trim().toLowerCase()
-        })
-      })
-        .then(parseResponse)
-        .then(function (res) {
-          if (!res.ok) {
-            showDialogError(createPlaceDlg, res.body.error || "Gagal menambah lokasi.");
-            return;
-          }
-          createPlaceDlg.close();
-          window.location.reload();
-        })
-        .catch(function () { showDialogError(createPlaceDlg, "Koneksi terputus."); });
+      postJSON("/api/atur/places", {
+        name: document.getElementById("place-name-input").value.trim(),
+        slug: document.getElementById("place-slug-input").value.trim().toLowerCase()
+      }, { dialog: createPlaceDlg, form: createPlaceForm, notice: showPlaceNotice, fallbackError: "Gagal menambah lokasi." });
     });
   }
+
   document.querySelectorAll("[data-open-edit-place]").forEach(function (btn) {
     btn.addEventListener("click", function () {
+      if (!editPlaceDlg) return;
       clearDialogError(editPlaceDlg);
-      document.getElementById("edit-place-slug").value = btn.getAttribute("data-open-edit-place");
-      document.getElementById("edit-place-name").value = btn.getAttribute("data-place-name") || "";
+      var slug = btn.getAttribute("data-open-edit-place");
+      var name = btn.getAttribute("data-place-name") || "";
+      document.getElementById("edit-place-old-slug").value = slug;
+      document.getElementById("edit-place-new-slug").value = slug;
+      document.getElementById("edit-place-name").value = name;
       editPlaceDlg.showModal();
     });
   });
+
   var editPlaceForm = document.getElementById("form-edit-place");
   if (editPlaceForm) {
     editPlaceForm.addEventListener("submit", function (e) {
       e.preventDefault();
-      clearDialogError(editPlaceDlg);
-      fetch("/api/atur/places/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          slug: document.getElementById("edit-place-slug").value,
-          name: document.getElementById("edit-place-name").value.trim()
-        })
-      })
-        .then(parseResponse)
-        .then(function (res) {
-          if (!res.ok) {
-            showDialogError(editPlaceDlg, res.body.error || "Gagal mengubah lokasi.");
-            return;
-          }
-          editPlaceDlg.close();
-          window.location.reload();
-        })
-        .catch(function () { showDialogError(editPlaceDlg, "Koneksi terputus."); });
+      postJSON("/api/atur/places/update", {
+        old_slug: document.getElementById("edit-place-old-slug").value,
+        new_slug: document.getElementById("edit-place-new-slug").value.trim().toLowerCase(),
+        name: document.getElementById("edit-place-name").value.trim()
+      }, { dialog: editPlaceDlg, form: editPlaceForm, notice: showPlaceNotice, fallbackError: "Gagal mengubah lokasi." });
     });
   }
 
-  var openRoomBtn = document.getElementById("btn-open-create-room");
-  if (openRoomBtn && createRoomDlg) {
-    openRoomBtn.addEventListener("click", function () {
-      clearDialogError(createRoomDlg);
-      document.getElementById("form-create-room").reset();
-      document.getElementById("new-room-place").value = openRoomBtn.getAttribute("data-place") || "tempat-1";
-      createRoomDlg.showModal();
-    });
-  }
-  var createRoomForm = document.getElementById("form-create-room");
-  if (createRoomForm) {
-    createRoomForm.addEventListener("submit", function (e) {
-      e.preventDefault();
-      clearDialogError(createRoomDlg);
-      fetch("/api/atur/rooms", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          place_slug: document.getElementById("new-room-place").value,
-          room_number: document.getElementById("new-room-number").value.trim(),
-          floor: parseInt(document.getElementById("new-room-floor").value, 10),
-          monthly_price: parseInt(document.getElementById("new-room-price").value, 10),
-          due_day: parseInt(document.getElementById("new-room-due").value, 10)
-        })
-      })
-        .then(parseResponse)
-        .then(function (res) {
-          if (!res.ok) {
-            showDialogError(createRoomDlg, res.body.error || "Gagal menambah kamar.");
-            return;
-          }
-          createRoomDlg.close();
-          window.location.reload();
-        })
-        .catch(function () { showDialogError(createRoomDlg, "Koneksi terputus."); });
-    });
-  }
-  document.querySelectorAll("[data-delete-room]").forEach(function (btn) {
+  document.querySelectorAll("[data-open-delete-place]").forEach(function (btn) {
     btn.addEventListener("click", function () {
-      var room = btn.getAttribute("data-delete-room");
-      var place = btn.getAttribute("data-place");
-      if (!window.confirm("Yakin mau hapus Kamar " + room + "?")) return;
-      postAdminJSON("/api/atur/rooms/delete", { place_slug: place, room_number: room }, null);
+      if (!deletePlaceDlg) return;
+      clearDialogError(deletePlaceDlg);
+      var slug = btn.getAttribute("data-open-delete-place");
+      var name = btn.getAttribute("data-place-name") || slug;
+      document.getElementById("delete-place-slug").value = slug;
+      document.getElementById("delete-place-text").textContent =
+        "Yakin mau hapus lokasi \"" + name + "\" (/" + slug + ")? Semua kamar, tagihan, dan bukti pembayaran di lokasi ini akan dihapus permanen.";
+      deletePlaceDlg.showModal();
     });
   });
+
+  var deletePlaceForm = document.getElementById("form-delete-place");
+  if (deletePlaceForm) {
+    deletePlaceForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      postJSON("/api/atur/places/delete", {
+        slug: document.getElementById("delete-place-slug").value
+      }, { dialog: deletePlaceDlg, form: deletePlaceForm, notice: showPlaceNotice, fallbackError: "Gagal menghapus lokasi." });
+    });
+  }
 })();

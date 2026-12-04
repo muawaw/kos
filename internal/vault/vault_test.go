@@ -77,3 +77,53 @@ func TestArgon2idAdminAuth(t *testing.T) {
 		t.Fatal("VerifyAdmin wrong password returned true")
 	}
 }
+
+func TestRenameAndDeletePlaceAndRoom(t *testing.T) {
+	dir := t.TempDir()
+	s := NewStore(dir, "test-secret")
+	now := time.Now()
+
+	if err := s.AssignTenant("tempat-1", "101", "081200001111", 5, now); err != nil {
+		t.Fatalf("AssignTenant tempat-1:101: %v", err)
+	}
+	if err := s.AssignTenant("tempat-2", "201", "081200002222", 5, now); err != nil {
+		t.Fatalf("AssignTenant tempat-2:201: %v", err)
+	}
+
+	// Rename room within tempat-1.
+	if err := s.RenameRoom("tempat-1", "101", "A01"); err != nil {
+		t.Fatalf("RenameRoom: %v", err)
+	}
+	if ok, _ := s.VerifyTenantPhone("tempat-1", "101", "081200001111"); ok {
+		t.Fatal("old room key should not verify after RenameRoom")
+	}
+	if ok, err := s.VerifyTenantPhone("tempat-1", "A01", "081200001111"); err != nil || !ok {
+		t.Fatalf("new room key should verify after RenameRoom: (%v, %v)", ok, err)
+	}
+
+	// Rename place tempat-1 -> kos-utara.
+	if err := s.RenamePlace("tempat-1", "kos-utara"); err != nil {
+		t.Fatalf("RenamePlace: %v", err)
+	}
+	if ok, _ := s.VerifyTenantPhone("tempat-1", "A01", "081200001111"); ok {
+		t.Fatal("old place key should not verify after RenamePlace")
+	}
+	if ok, err := s.VerifyTenantPhone("kos-utara", "A01", "081200001111"); err != nil || !ok {
+		t.Fatalf("new place key should verify after RenamePlace: (%v, %v)", ok, err)
+	}
+	// tempat-2 unaffected.
+	if ok, err := s.VerifyTenantPhone("tempat-2", "201", "081200002222"); err != nil || !ok {
+		t.Fatalf("tempat-2 should remain intact: (%v, %v)", ok, err)
+	}
+
+	// DeletePlace removes kos-utara only.
+	if err := s.DeletePlace("kos-utara"); err != nil {
+		t.Fatalf("DeletePlace: %v", err)
+	}
+	if ok, _ := s.VerifyTenantPhone("kos-utara", "A01", "081200001111"); ok {
+		t.Fatal("deleted place key should not verify")
+	}
+	if ok, err := s.VerifyTenantPhone("tempat-2", "201", "081200002222"); err != nil || !ok {
+		t.Fatalf("tempat-2 should still verify after deleting kos-utara: (%v, %v)", ok, err)
+	}
+}

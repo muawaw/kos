@@ -131,43 +131,123 @@ func (s *Server) handleEmbeddedFile(path, contentType string) http.HandlerFunc {
 	}
 }
 
+type RoomSummary struct {
+	TotalRooms        int
+	OccupiedRooms     int
+	VacantRooms       int
+	PaidCount         int
+	UnpaidCount       int
+	PendingProofCount int
+}
+
+func (s *Server) firstPlaceSlug() string {
+	if slug, err := s.db.FirstPlaceSlug(); err == nil && slug != "" {
+		return slug
+	}
+	return db.DefaultPlaceSlug
+}
+
+func filterAccessiblePlaces(u *db.User, places []db.Place) []db.Place {
+	out := make([]db.Place, 0, len(places))
+	for _, p := range places {
+		if u.CanAccessPlace(p.Slug) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func canManageDashboard(u *db.User) bool {
+	if u.IsSuperAdmin() {
+		return true
+	}
+	if !u.HasPermission(db.PermDashboardView) {
+		return false
+	}
+	if u.Role != db.RoleNormalUser {
+		return true
+	}
+	return u.HasPermission(db.PermRoomManage) ||
+		u.HasPermission(db.PermPriceManage) ||
+		u.HasPermission(db.PermQRPrint) ||
+		u.HasPermission(db.PermPaymentVerify) ||
+		u.HasPermission(db.PermPlaceManage) ||
+		u.HasPermission(db.PermBankManage) ||
+		u.HasPermission(db.PermUserManage) ||
+		u.HasPermission(db.PermRoleManage)
+}
+
+func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
+	if u, ok := s.authenticatedUser(r); ok {
+		http.Redirect(w, r, userLandingRoute(u), http.StatusSeeOther)
+		return
+	}
+	s.render(w, http.StatusOK, "admin_login.html", map[string]any{
+		"Title": "Masuk Pengaturan Kos",
+	})
+}
+
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.authenticatedUser(r)
+	if !ok {
+		s.render(w, http.StatusOK, "admin_login.html", map[string]any{
+			"Title": "Masuk Pengaturan Kos",
+		})
+		return
+	}
+
 	now := s.now()
 	period := now.Format("2006-01")
-	places, err := s.db.ListPlaces()
+	allPlaces, err := s.db.ListPlaces()
 	if err != nil {
 		http.Error(w, "Gagal memuat lokasi kosan.", http.StatusInternalServerError)
 		return
 	}
+	places := filterAccessiblePlaces(u, allPlaces)
 
-	activeSlug := strings.TrimSpace(r.URL.Query().Get("place"))
-	if activeSlug == "" && len(places) > 0 {
-		activeSlug = places[0].Slug
+	reqSlug := strings.TrimSpace(r.URL.Query().Get("place"))
+	var activePlace *db.Place
+	findPlace := func(slug string) *db.Place {
+		if slug == "" {
+			return nil
+		}
+		for i := range places {
+			if places[i].Slug == slug {
+				p := places[i]
+				return &p
+			}
+		}
+		return nil
 	}
-	activePlace, _ := s.db.GetPlace(activeSlug)
+	if activePlace = findPlace(reqSlug); activePlace == nil {
+		activePlace = findPlace(u.PlaceSlug)
+	}
 	if activePlace == nil && len(places) > 0 {
 		p := places[0]
 		activePlace = &p
-		activeSlug = p.Slug
 	}
 
-	rooms, err := s.db.ListRoomStatuses(activeSlug, period)
-	if err != nil {
-		http.Error(w, "Gagal memuat data kamar.", http.StatusInternalServerError)
-		return
+	var rooms []db.RoomStatus
+	if activePlace != nil {
+		rooms, err = s.db.ListRoomStatuses(activePlace.Slug, period)
+		if err != nil {
+			http.Error(w, "Gagal memuat data kamar.", http.StatusInternalServerError)
+			return
+		}
 	}
 
-	var occupied, paid, unpaid, vacant int
+	summary := RoomSummary{TotalRooms: len(rooms)}
 	for _, rm := range rooms {
+		summary.PendingProofCount += rm.PendingProofCount
 		if !rm.IsOccupied {
-			vacant++
+			summary.VacantRooms++
 			continue
 		}
-		occupied++
+		summary.OccupiedRooms++
 		if rm.InvoiceStatus == "PAID" {
-			paid++
+			summary.PaidCount++
 		} else {
-			unpaid++
+			summary.UnpaidCount++
 		}
 	}
 
@@ -177,16 +257,21 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.render(w, http.StatusOK, "index.html", map[string]any{
-		"Title":         "Status " + placeName + " · " + FormatPeriodLabel(now),
-		"PeriodLabel":   FormatPeriodLabel(now),
-		"Places":        places,
-		"ActivePlace":   activePlace,
-		"Rooms":         rooms,
-		"TotalCount":    len(rooms),
-		"OccupiedCount": occupied,
-		"PaidCount":     paid,
-		"UnpaidCount":   unpaid,
-		"VacantCount":   vacant,
+		"Title":              "Status " + placeName + " · " + FormatPeriodLabel(now),
+		"PeriodLabel":        FormatPeriodLabel(now),
+		"User":               u,
+		"CurrentUser":        u,
+		"Places":             places,
+		"ActivePlace":        activePlace,
+		"Rooms":              rooms,
+		"Summary":            summary,
+		"TotalCount":         summary.TotalRooms,
+		"OccupiedCount":      summary.OccupiedRooms,
+		"PaidCount":          summary.PaidCount,
+		"UnpaidCount":        summary.UnpaidCount,
+		"VacantCount":        summary.VacantRooms,
+		"CanManageDashboard": canManageDashboard(u),
+		"CanViewTenants":     u.IsSuperAdmin() || u.HasPermission(db.PermRoomManage) || u.HasPermission(db.PermPaymentVerify),
 	})
 }
 
@@ -371,9 +456,7 @@ func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.authenticatedUser(r)
 	if !ok {
-		s.render(w, http.StatusOK, "admin_login.html", map[string]any{
-			"Title": "Masuk Pengaturan Kos",
-		})
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
 	if !u.HasPermission(db.PermDashboardView) {
@@ -384,9 +467,12 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	period := now.Format("2006-01")
 	selectedPlace := strings.TrimSpace(r.URL.Query().Get("place"))
+	canManagePlaces := u.IsSuperAdmin() || u.HasPermission(db.PermPlaceManage)
+	canManageUsers := u.IsSuperAdmin() || u.HasPermission(db.PermUserManage) || u.HasPermission(db.PermRoleManage)
+	canManageBanks := u.IsSuperAdmin() || u.HasPermission(db.PermBankManage)
 
-	// Super Admin selects which place to manage first when ?place= is omitted.
-	if u.IsSuperAdmin() && selectedPlace == "" {
+	// Hub view for Super Admin or users with PermPlaceManage when ?place= is omitted.
+	if canManagePlaces && selectedPlace == "" {
 		places, err := s.db.ListPlacesWithSummary(period)
 		if err != nil {
 			http.Error(w, "Gagal memuat daftar lokasi kosan.", http.StatusInternalServerError)
@@ -395,24 +481,71 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 		pendingTotal, _ := s.db.CountPendingProofs("")
 		s.render(w, http.StatusOK, "admin_places.html", map[string]any{
 			"Title":             "Pilih Lokasi Kosan",
+			"User":              u,
 			"CurrentUser":       u,
 			"PeriodLabel":       FormatPeriodLabel(now),
 			"Places":            places,
 			"PendingProofCount": pendingTotal,
+			"CanManagePlaces":   canManagePlaces,
+			"CanManageUsers":    canManageUsers,
+			"CanManageBanks":    canManageBanks,
+			"CanVerifyPayment":  u.HasPermission(db.PermPaymentVerify),
 		})
 		return
 	}
 
-	if !u.IsSuperAdmin() {
-		selectedPlace = u.PlaceSlug
-		if selectedPlace == "" {
-			selectedPlace = db.DefaultPlaceSlug
+	allPlaces, err := s.db.ListPlaces()
+	if err != nil {
+		http.Error(w, "Gagal memuat daftar lokasi kosan.", http.StatusInternalServerError)
+		return
+	}
+	accessiblePlaces := filterAccessiblePlaces(u, allPlaces)
+
+	var place *db.Place
+	findPlace := func(slug string) *db.Place {
+		if slug == "" {
+			return nil
 		}
+		for i := range accessiblePlaces {
+			if accessiblePlaces[i].Slug == slug {
+				p := accessiblePlaces[i]
+				return &p
+			}
+		}
+		return nil
+	}
+	if selectedPlace != "" && u.CanAccessPlace(selectedPlace) {
+		place = findPlace(selectedPlace)
+	}
+	if place == nil && u.PlaceSlug != "" {
+		place = findPlace(u.PlaceSlug)
+	}
+	if place == nil && len(accessiblePlaces) > 0 {
+		p := accessiblePlaces[0]
+		place = &p
 	}
 
-	place, err := s.db.GetPlace(selectedPlace)
-	if err != nil || place == nil {
-		http.Redirect(w, r, "/atur", http.StatusSeeOther)
+	if place == nil {
+		s.render(w, http.StatusOK, "admin_dashboard.html", map[string]any{
+			"Title":             "Pengaturan Kosan",
+			"User":              u,
+			"CurrentUser":       u,
+			"Place":             nil,
+			"Places":            accessiblePlaces,
+			"Rooms":             nil,
+			"PendingProofCount": 0,
+			"PeriodLabel":       FormatPeriodLabel(now),
+			"NoPlace":           true,
+			"IsSuperAdmin":      u.IsSuperAdmin(),
+			"CanManageRoom":     u.HasPermission(db.PermRoomManage),
+			"CanManageRooms":    u.HasPermission(db.PermRoomManage),
+			"CanManagePrice":    u.HasPermission(db.PermPriceManage),
+			"CanPrintQR":        u.HasPermission(db.PermQRPrint),
+			"CanVerifyPayment":  u.HasPermission(db.PermPaymentVerify),
+			"CanManagePlaces":   canManagePlaces,
+			"CanManageBanks":    canManageBanks,
+			"CanManageUsers":    canManageUsers,
+		})
 		return
 	}
 
@@ -437,7 +570,10 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, http.StatusOK, "admin_dashboard.html", map[string]any{
 		"Title":             "Pengaturan " + place.Name,
+		"User":              u,
+		"CurrentUser":       u,
 		"Place":             place,
+		"Places":            accessiblePlaces,
 		"Rooms":             rooms,
 		"TotalCount":        len(rooms),
 		"OccupiedCount":     occupied,
@@ -445,12 +581,17 @@ func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 		"UnpaidCount":       unpaid,
 		"VacantCount":       vacant,
 		"PendingProofCount": pendingPlace,
-		"CurrentUser":       u,
+		"PeriodLabel":       FormatPeriodLabel(now),
+		"NoPlace":           false,
 		"IsSuperAdmin":      u.IsSuperAdmin(),
 		"CanManageRoom":     u.HasPermission(db.PermRoomManage),
+		"CanManageRooms":    u.HasPermission(db.PermRoomManage),
 		"CanManagePrice":    u.HasPermission(db.PermPriceManage),
 		"CanPrintQR":        u.HasPermission(db.PermQRPrint),
 		"CanVerifyPayment":  u.HasPermission(db.PermPaymentVerify),
+		"CanManagePlaces":   canManagePlaces,
+		"CanManageBanks":    canManageBanks,
+		"CanManageUsers":    canManageUsers,
 	})
 }
 
@@ -478,10 +619,11 @@ func (s *Server) handleAdminLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token := s.signSession(u.Username, time.Now().Add(sessionIdleTTL))
+	now := time.Now()
+	token := s.signSessionWithCap(u.Username, now.Add(sessionIdleTTL), now.Add(sessionTTL))
 	s.setSessionCookie(w, token)
 
-	// Auto-route based on role config (Super Admin -> /atur home, staff -> assigned place home).
+	// Auto-route based on role config.
 	http.Redirect(w, r, userLandingRoute(u), http.StatusSeeOther)
 }
 
@@ -510,25 +652,23 @@ func (s *Server) clearSessionCookie(w http.ResponseWriter) {
 }
 
 func userLandingRoute(u *db.User) string {
-	if u.IsSuperAdmin() {
+	if u.IsSuperAdmin() || u.HasPermission(db.PermPlaceManage) {
 		return "/atur"
 	}
-	place := u.PlaceSlug
-	if place == "" {
-		place = db.DefaultPlaceSlug
+	placeQuery := ""
+	if u.PlaceSlug != "" {
+		placeQuery = "?place=" + u.PlaceSlug
 	}
-	switch u.DefaultView {
-	case db.ViewVerifikasi:
-		if u.HasPermission(db.PermPaymentVerify) {
-			return "/atur/verifikasi?place=" + place
-		}
-	case db.ViewStatus:
-		return "/?place=" + place
+	if u.Role == db.RoleNormalUser || u.DefaultView == db.ViewStatus {
+		return "/" + placeQuery
+	}
+	if u.DefaultView == db.ViewVerifikasi && u.HasPermission(db.PermPaymentVerify) {
+		return "/atur/verifikasi" + placeQuery
 	}
 	if u.HasPermission(db.PermDashboardView) {
-		return "/atur?place=" + place
+		return "/atur" + placeQuery
 	}
-	return "/?place=" + place
+	return "/" + placeQuery
 }
 
 func (s *Server) handleAdminLogout(w http.ResponseWriter, r *http.Request) {
@@ -539,7 +679,7 @@ func (s *Server) handleAdminLogout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePrintQR(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.authenticatedUser(r)
 	if !ok {
-		http.Redirect(w, r, "/atur", http.StatusSeeOther)
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
 	if !u.HasPermission(db.PermQRPrint) {
@@ -548,11 +688,15 @@ func (s *Server) handlePrintQR(w http.ResponseWriter, r *http.Request) {
 	}
 
 	placeSlug := strings.TrimSpace(r.URL.Query().Get("place"))
-	if !u.IsSuperAdmin() {
+	if u.PlaceSlug != "" {
 		placeSlug = u.PlaceSlug
 	}
 	if placeSlug == "" {
-		placeSlug = db.DefaultPlaceSlug
+		placeSlug = s.firstPlaceSlug()
+	}
+	if !u.CanAccessPlace(placeSlug) {
+		http.Error(w, "Akses ditolak: tidak punya akses ke lokasi ini.", http.StatusForbidden)
+		return
 	}
 	place, err := s.db.GetPlace(placeSlug)
 	if err != nil || place == nil {
@@ -564,7 +708,8 @@ func (s *Server) handlePrintQR(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Gagal memuat kamar.", http.StatusInternalServerError)
 		return
 	}
-	places, _ := s.db.ListPlaces()
+	allPlaces, _ := s.db.ListPlaces()
+	places := filterAccessiblePlaces(u, allPlaces)
 
 	// Follows live host/scheme; swaps localhost -> real Wi-Fi/LAN IPv4 so phones can scan directly.
 	baseURL, isLocal := requestBaseURL(r)
@@ -710,7 +855,7 @@ func (s *Server) handleAdminAssign(w http.ResponseWriter, r *http.Request) {
 	}
 	placeSlug := strings.TrimSpace(req.PlaceSlug)
 	if placeSlug == "" {
-		placeSlug = db.DefaultPlaceSlug
+		placeSlug = s.firstPlaceSlug()
 	}
 	if !u.CanAccessPlace(placeSlug) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Tidak punya akses ke lokasi kos ini."})
@@ -738,6 +883,59 @@ func (s *Server) handleAdminAssign(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
 }
 
+func (s *Server) handleAdminUpdateTenant(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.authenticatedUser(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
+		return
+	}
+	if !u.HasPermission(db.PermRoomManage) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akun ini tidak punya izin mengubah data penghuni."})
+		return
+	}
+	var req struct {
+		PlaceSlug  string `json:"place_slug"`
+		RoomNumber string `json:"room_number"`
+		TenantName string `json:"tenant_name"`
+		DueDay     int    `json:"due_day"`
+		Phone      string `json:"phone"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
+		return
+	}
+	placeSlug := strings.TrimSpace(req.PlaceSlug)
+	if placeSlug == "" {
+		placeSlug = s.firstPlaceSlug()
+	}
+	if !u.CanAccessPlace(placeSlug) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Tidak punya akses ke lokasi kos ini."})
+		return
+	}
+	if req.DueDay < 1 || req.DueDay > 28 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Tanggal jatuh tempo harus antara 1 sampai 28."})
+		return
+	}
+	phone := strings.TrimSpace(req.Phone)
+	if phone != "" {
+		if _, err := vault.NormalizePhone(phone); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Nomor HP tidak valid."})
+			return
+		}
+	}
+	if err := s.db.UpdateTenant(placeSlug, req.RoomNumber, req.TenantName, req.DueDay); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if phone != "" {
+		if err := s.vault.AssignTenant(placeSlug, req.RoomNumber, phone, req.DueDay, s.now()); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Gagal memperbarui hash nomor HP."})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"ok": "true"})
+}
+
 func (s *Server) handleAdminVacate(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.authenticatedUser(r)
 	if !ok {
@@ -758,7 +956,7 @@ func (s *Server) handleAdminVacate(w http.ResponseWriter, r *http.Request) {
 	}
 	placeSlug := strings.TrimSpace(req.PlaceSlug)
 	if placeSlug == "" {
-		placeSlug = db.DefaultPlaceSlug
+		placeSlug = s.firstPlaceSlug()
 	}
 	if !u.CanAccessPlace(placeSlug) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Tidak punya akses ke lokasi kos ini."})
@@ -796,7 +994,7 @@ func (s *Server) handleAdminPrice(w http.ResponseWriter, r *http.Request) {
 	}
 	placeSlug := strings.TrimSpace(req.PlaceSlug)
 	if placeSlug == "" {
-		placeSlug = db.DefaultPlaceSlug
+		placeSlug = s.firstPlaceSlug()
 	}
 	if !u.CanAccessPlace(placeSlug) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Tidak punya akses ke lokasi kos ini."})
@@ -816,16 +1014,21 @@ func (s *Server) handleAdminPrice(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAdminUsersPage(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.authenticatedUser(r)
 	if !ok {
-		http.Redirect(w, r, "/atur", http.StatusSeeOther)
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	if !u.IsSuperAdmin() {
-		http.Error(w, "Akses ditolak: hanya Super Admin yang bisa mengelola pengguna dan role.", http.StatusForbidden)
+	if !u.IsSuperAdmin() && !u.HasPermission(db.PermUserManage) && !u.HasPermission(db.PermRoleManage) {
+		http.Error(w, "Akses ditolak: akun ini tidak punya izin mengelola pengguna dan role.", http.StatusForbidden)
 		return
 	}
 	users, err := s.db.ListUsers()
 	if err != nil {
 		http.Error(w, "Gagal memuat daftar pengguna.", http.StatusInternalServerError)
+		return
+	}
+	roles, err := s.db.ListRoles()
+	if err != nil {
+		http.Error(w, "Gagal memuat daftar role.", http.StatusInternalServerError)
 		return
 	}
 	places, _ := s.db.ListPlaces()
@@ -835,22 +1038,23 @@ func (s *Server) handleAdminUsersPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.render(w, http.StatusOK, "admin_users.html", map[string]any{
-		"Title":       "Kelola Pengguna & Hak Akses",
-		"CurrentUser": u,
-		"Users":       users,
-		"Places":      places,
-		"PlaceNames":  placeNames,
+		"Title":          "Kelola Pengguna & Hak Akses",
+		"User":           u,
+		"CurrentUser":    u,
+		"Users":          users,
+		"Roles":          roles,
+		"Places":         places,
+		"PlaceNames":     placeNames,
+		"AllPermissions": db.AllPermissions,
+		"CanManageRoles": u.IsSuperAdmin() || u.HasPermission(db.PermRoleManage),
+		"CanManageUsers": u.IsSuperAdmin() || u.HasPermission(db.PermUserManage),
 	})
 }
 
-func (s *Server) handleSuperAdminOwnPassword(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleChangeOwnPassword(w http.ResponseWriter, r *http.Request) {
 	u, ok := s.authenticatedUser(r)
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
-		return
-	}
-	if !u.IsSuperAdmin() {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Hanya Super Admin yang bisa mengganti kata sandi di sini."})
 		return
 	}
 	var req struct {
@@ -883,8 +1087,8 @@ func (s *Server) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
 		return
 	}
-	if !u.IsSuperAdmin() {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Hanya Super Admin yang bisa menambah pengguna."})
+	if !u.IsSuperAdmin() && !u.HasPermission(db.PermUserManage) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akun ini tidak punya izin menambah pengguna."})
 		return
 	}
 	var req struct {
@@ -899,9 +1103,18 @@ func (s *Server) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
 		return
 	}
-	role := strings.TrimSpace(req.Role)
-	if role == "" || strings.EqualFold(role, db.RoleSuperAdmin) {
+	roleSlug := strings.TrimSpace(req.Role)
+	if roleSlug == "" || strings.EqualFold(roleSlug, db.RoleSuperAdmin) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Nama role tidak valid atau tidak boleh super_admin."})
+		return
+	}
+	targetRole, err := s.db.GetRole(roleSlug)
+	if err != nil || targetRole == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Role tidak ditemukan."})
+		return
+	}
+	if !u.CanManageTier(targetRole.Tier) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Tidak bisa membuat pengguna dengan tier role setara atau lebih tinggi."})
 		return
 	}
 	hash, err := vault.HashPassword(req.Password)
@@ -909,7 +1122,7 @@ func (s *Server) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Kata sandi minimal 8 karakter."})
 		return
 	}
-	if _, err := s.db.CreateUser(req.Username, hash, role, req.Permissions, req.PlaceSlug, req.DefaultView); err != nil {
+	if _, err := s.db.CreateUser(req.Username, hash, targetRole.Slug, req.Permissions, req.PlaceSlug, req.DefaultView); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Gagal membuat pengguna (username mungkin sudah dipakai)."})
 		return
 	}
@@ -922,8 +1135,8 @@ func (s *Server) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
 		return
 	}
-	if !u.IsSuperAdmin() {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Hanya Super Admin yang bisa mengubah hak akses."})
+	if !u.IsSuperAdmin() && !u.HasPermission(db.PermUserManage) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akun ini tidak punya izin mengubah pengguna."})
 		return
 	}
 	var req struct {
@@ -939,6 +1152,24 @@ func (s *Server) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
 		return
 	}
+	existing, err := s.db.GetUserByID(req.ID)
+	if err != nil || existing == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "Pengguna tidak ditemukan."})
+		return
+	}
+	if !u.CanManageTier(existing.RoleTier) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Tidak bisa mengubah pengguna dengan tier role setara atau lebih tinggi."})
+		return
+	}
+	targetRole, err := s.db.GetRole(strings.TrimSpace(req.Role))
+	if err != nil || targetRole == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Role tidak ditemukan."})
+		return
+	}
+	if !u.CanManageTier(targetRole.Tier) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Tidak bisa menetapkan role dengan tier setara atau lebih tinggi."})
+		return
+	}
 	var newHash string
 	if req.Password != "" {
 		h, err := vault.HashPassword(req.Password)
@@ -948,7 +1179,7 @@ func (s *Server) handleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
 		}
 		newHash = h
 	}
-	if err := s.db.UpdateUserAccess(req.ID, req.Role, req.Permissions, req.PlaceSlug, req.DefaultView, req.IsActive, newHash); err != nil {
+	if err := s.db.UpdateUserAccess(req.ID, targetRole.Slug, req.Permissions, req.PlaceSlug, req.DefaultView, req.IsActive, newHash); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
@@ -961,8 +1192,8 @@ func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Silakan login dulu."})
 		return
 	}
-	if !u.IsSuperAdmin() {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Hanya Super Admin yang bisa menghapus pengguna."})
+	if !u.IsSuperAdmin() && !u.HasPermission(db.PermUserManage) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Akun ini tidak punya izin menghapus pengguna."})
 		return
 	}
 	var req struct {
@@ -970,6 +1201,15 @@ func (s *Server) handleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
+		return
+	}
+	existing, err := s.db.GetUserByID(req.ID)
+	if err != nil || existing == nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "Pengguna tidak ditemukan."})
+		return
+	}
+	if !u.CanManageTier(existing.RoleTier) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Tidak bisa menghapus pengguna dengan tier role setara atau lebih tinggi."})
 		return
 	}
 	if err := s.db.DeleteUser(req.ID); err != nil {
@@ -993,7 +1233,11 @@ func (s *Server) render(w http.ResponseWriter, status int, page string, data any
 }
 
 func (s *Server) signSession(username string, exp time.Time) string {
-	payload := username + "|" + strconv.FormatInt(exp.Unix(), 10)
+	return s.signSessionWithCap(username, exp, time.Now().Add(sessionTTL))
+}
+
+func (s *Server) signSessionWithCap(username string, idleExp, absExp time.Time) string {
+	payload := username + "|" + strconv.FormatInt(idleExp.Unix(), 10) + "|" + strconv.FormatInt(absExp.Unix(), 10)
 	mac := hmac.New(sha256.New, s.sessionKey)
 	mac.Write([]byte(payload))
 	sig := hex.EncodeToString(mac.Sum(nil))
@@ -1017,13 +1261,21 @@ func PermLabel(perm string) string {
 	case db.PermDashboardView:
 		return "Monitoring Dashboard"
 	case db.PermRoomManage:
-		return "Isi & Kosongkan Kamar"
+		return "Kelola Kamar & Penghuni"
 	case db.PermPriceManage:
 		return "Ubah Harga"
 	case db.PermQRPrint:
 		return "Cetak QR Pintu"
 	case db.PermPaymentVerify:
 		return "Verifikasi Pembayaran"
+	case db.PermPlaceManage:
+		return "Kelola Lokasi Kos"
+	case db.PermBankManage:
+		return "Kelola Rekening Bank"
+	case db.PermUserManage:
+		return "Kelola Pengguna"
+	case db.PermRoleManage:
+		return "Kelola Role & Hak Akses"
 	default:
 		return perm
 	}
@@ -1046,30 +1298,53 @@ func FormatTimeWIB(t time.Time) string {
 }
 
 func (s *Server) authenticatedAdmin(r *http.Request) (string, bool) {
+	uname, _, ok := s.parseSession(r)
+	return uname, ok
+}
+
+func (s *Server) parseSession(r *http.Request) (string, time.Time, bool) {
 	c, err := r.Cookie(sessionCookieName)
 	if err != nil {
-		return "", false
+		return "", time.Time{}, false
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(c.Value)
 	if err != nil {
-		return "", false
+		return "", time.Time{}, false
 	}
 	parts := strings.Split(string(raw), "|")
-	if len(parts) != 3 {
-		return "", false
+	nowUnix := time.Now().Unix()
+
+	switch len(parts) {
+	case 4:
+		username, idleStr, absStr, gotSig := parts[0], parts[1], parts[2], parts[3]
+		idleUnix, err1 := strconv.ParseInt(idleStr, 10, 64)
+		absUnix, err2 := strconv.ParseInt(absStr, 10, 64)
+		if err1 != nil || err2 != nil || nowUnix > idleUnix || nowUnix > absUnix {
+			return "", time.Time{}, false
+		}
+		mac := hmac.New(sha256.New, s.sessionKey)
+		mac.Write([]byte(username + "|" + idleStr + "|" + absStr))
+		wantSig := hex.EncodeToString(mac.Sum(nil))
+		if !hmac.Equal([]byte(gotSig), []byte(wantSig)) {
+			return "", time.Time{}, false
+		}
+		return username, time.Unix(absUnix, 0), true
+	case 3:
+		username, expStr, gotSig := parts[0], parts[1], parts[2]
+		expUnix, err := strconv.ParseInt(expStr, 10, 64)
+		if err != nil || nowUnix > expUnix {
+			return "", time.Time{}, false
+		}
+		mac := hmac.New(sha256.New, s.sessionKey)
+		mac.Write([]byte(username + "|" + expStr))
+		wantSig := hex.EncodeToString(mac.Sum(nil))
+		if !hmac.Equal([]byte(gotSig), []byte(wantSig)) {
+			return "", time.Time{}, false
+		}
+		return username, time.Now().Add(sessionTTL), true
+	default:
+		return "", time.Time{}, false
 	}
-	username, expStr, gotSig := parts[0], parts[1], parts[2]
-	expUnix, err := strconv.ParseInt(expStr, 10, 64)
-	if err != nil || time.Now().Unix() > expUnix {
-		return "", false
-	}
-	mac := hmac.New(sha256.New, s.sessionKey)
-	mac.Write([]byte(username + "|" + expStr))
-	wantSig := hex.EncodeToString(mac.Sum(nil))
-	if !hmac.Equal([]byte(gotSig), []byte(wantSig)) {
-		return "", false
-	}
-	return username, true
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

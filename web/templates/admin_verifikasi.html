@@ -2,7 +2,7 @@
 <header class="site-header">
   <div class="container header-inner">
     <div class="header-left">
-      <a class="btn btn--secondary btn--sm" href="/atur" aria-label="Kembali">&#8592; Kembali</a>
+      <a class="btn btn--secondary btn--sm" href="/atur{{if .ActivePlace}}?place={{.ActivePlace}}{{end}}" aria-label="Kembali">&#8592; Kembali</a>
       <div>
         <h1>Verifikasi Pembayaran</h1>
         <p class="helper" style="margin:2px 0 0;">Bukti transfer bank (OCR) dan foto pembayaran tunai.</p>
@@ -12,8 +12,8 @@
   </div>
 </header>
 
-<main class="container">
-  {{if and .IsSuperAdmin (gt (len .Places) 1)}}
+<main class="container" {{if .ActivePlace}}data-active-place="{{.ActivePlace}}"{{end}}>
+  {{if gt (len .Places) 1}}
   <nav class="place-tabs" aria-label="Filter lokasi verifikasi" style="margin-top:8px;">
     <a class="place-tab {{if eq .ActivePlace ""}}place-tab--active{{end}}" href="/atur/verifikasi">Semua Lokasi</a>
     {{range .Places}}
@@ -48,9 +48,9 @@
           {{else if eq .Status "REJECTED"}}
             <span class="badge badge--unpaid">DITOLAK</span>
           {{else if eq .Status "PENDING_OCR"}}
-            <span class="badge badge--vacant">CEK OCR...</span>
+            <span class="badge badge--pending">CEK OCR...</span>
           {{else}}
-            <span class="badge badge--unpaid">PERLU CEK</span>
+            <span class="badge badge--pending">PERLU CEK</span>
           {{end}}
         </div>
       </div>
@@ -69,17 +69,48 @@
       <p class="helper">Foto sudah dihapus otomatis (retensi maksimal 6 bulan).</p>
       {{end}}
 
-      {{if or (eq .Status "PENDING_MANUAL") (eq .Status "PENDING_OCR")}}
       <div class="proof-card__actions">
+        {{if or (eq .Status "PENDING_MANUAL") (eq .Status "PENDING_OCR")}}
         <button type="button" class="btn btn--primary" data-approve-proof="{{.ID}}">Konfirmasi Lunas</button>
-        <button type="button" class="btn btn--danger" data-reject-proof="{{.ID}}">Tolak</button>
+        <button type="button" class="btn btn--secondary" data-open-reject-proof="{{.ID}}" data-proof-label="{{.PlaceName}} Kamar {{.RoomNumber}}">Tolak</button>
+        {{end}}
+        <button type="button" class="btn btn--danger" data-open-delete-proof="{{.ID}}" data-proof-label="{{.PlaceName}} Kamar {{.RoomNumber}}">Hapus</button>
       </div>
-      {{end}}
     </article>
     {{end}}
   </section>
   {{end}}
 </main>
+
+<dialog id="dialog-reject-proof" class="sheet" aria-labelledby="reject-proof-title">
+  <h2 id="reject-proof-title">Tolak Bukti Pembayaran</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <p id="reject-proof-text"></p>
+  <form id="form-reject-proof">
+    <input type="hidden" id="reject-proof-id">
+    <div class="field">
+      <label for="reject-proof-note">Catatan Penolakan (Opsional)</label>
+      <textarea id="reject-proof-note" rows="3" placeholder="Contoh: Nominal transfer kurang atau foto buram"></textarea>
+    </div>
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--danger">Tolak Bukti</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dialog-delete-proof" class="sheet" aria-labelledby="delete-proof-title">
+  <h2 id="delete-proof-title">Hapus Bukti Pembayaran</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <p id="delete-proof-text"></p>
+  <form id="form-delete-proof">
+    <input type="hidden" id="delete-proof-id">
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--danger">Ya, Hapus</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="admin-menu-drawer" class="drawer" aria-label="Menu navigasi admin">
   <div class="drawer__head">
@@ -87,16 +118,16 @@
     <button type="button" class="btn btn--secondary btn--sm" data-close-dialog>Tutup</button>
   </div>
   <nav class="drawer__nav">
-    <a class="drawer__link" href="/atur">Dashboard Lokasi / Kamar</a>
-    <a class="drawer__link drawer__link--active" href="/atur/verifikasi" aria-current="page">Verifikasi Pembayaran</a>
+    <a class="drawer__link" href="/atur{{if .ActivePlace}}?place={{.ActivePlace}}{{end}}">Dashboard Lokasi / Kamar</a>
+    <a class="drawer__link drawer__link--active" href="/atur/verifikasi{{if .ActivePlace}}?place={{.ActivePlace}}{{end}}" aria-current="page">Verifikasi Pembayaran</a>
     {{if .CanPrintQR}}
-    <a class="drawer__link" href="/atur/print-qr">Stiker QR Pintu</a>
+    <a class="drawer__link" href="/atur/print-qr{{if .ActivePlace}}?place={{.ActivePlace}}{{end}}">Stiker QR Pintu</a>
     {{end}}
     {{if .IsSuperAdmin}}
     <a class="drawer__link" href="/atur/bank">Rekening Bank Transfer</a>
     <a class="drawer__link" href="/atur/users">Pengguna &amp; Role</a>
     {{end}}
-    <a class="drawer__link" href="/" target="_blank" rel="noopener">Home (Tampilan Publik) &#8599;</a>
+    <a class="drawer__link" href="/{{if .ActivePlace}}?place={{.ActivePlace}}{{end}}">Status Kamar (Beranda)</a>
     <form method="POST" action="/atur/logout" style="margin:8px 0 0;">
       <button type="submit" class="btn btn--danger btn--full">Keluar</button>
     </form>
