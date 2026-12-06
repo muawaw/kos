@@ -54,6 +54,12 @@
       <p id="selected-price" class="price-box__amount num">{{formatIDR .AmountIDR}}</p>
     </div>
 
+    <div id="prorate-notice" class="alert alert--info{{if not .IsProrated}} hidden{{end}}" role="status" style="margin-bottom:12px;">
+      {{if .IsProrated}}
+      <strong>Tarif Harian (Prorata &lt; 30 Hari):</strong> {{.ProrateDays}} hari × {{formatIDR .DailyRateIDR}}/hari (dari harga bulanan {{formatIDR .MonthlyPrice}} / 30). Bulan berikutnya kembali ke tarif bulanan penuh.
+      {{end}}
+    </div>
+
     <form id="pay-form" data-place="{{.PlaceSlug}}" novalidate>
       <div class="field">
         <label for="room-select">Pilih Nomor Kamar</label>
@@ -61,12 +67,16 @@
           {{range .OccupiedRooms}}
           <option
             value="{{.RoomNumber}}"
-            data-price="{{.MonthlyPrice}}"
-            data-price-fmt="{{formatIDR .MonthlyPrice}}"
+            data-price="{{.ActiveAmountIDR}}"
+            data-price-fmt="{{formatIDR .ActiveAmountIDR}}"
+            data-prorated="{{if .IsProrated}}true{{else}}false{{end}}"
+            data-prorate-days="{{.ProrateDays}}"
+            data-daily-rate-fmt="{{formatIDR .DailyRateIDR}}"
+            data-monthly-price-fmt="{{formatIDR .MonthlyPrice}}"
             data-paid="{{if eq .InvoiceStatus "PAID"}}true{{else}}false{{end}}"
             {{if eq .RoomNumber $.SelectedRoom}}selected{{end}}
           >
-            Kamar {{.RoomNumber}} · {{formatIDR .MonthlyPrice}}{{if eq .InvoiceStatus "PAID"}} (Sudah Lunas){{end}}
+            Kamar {{.RoomNumber}} · {{formatIDR .ActiveAmountIDR}}{{if .IsProrated}} ({{.ProrateDays}} hari){{end}}{{if eq .InvoiceStatus "PAID"}} (Sudah Lunas){{end}}
           </option>
           {{end}}
         </select>

@@ -3,16 +3,7 @@
   <div class="container header-inner">
     <div class="header-left">
       <a class="btn btn--secondary btn--sm" href="/atur?place={{.Place.Slug}}" aria-label="Kembali">&#8592; Kembali</a>
-      <div>
-        <h1>Stiker QR · {{.Place.Name}}</h1>
-        {{if and .IsSuperAdmin (gt (len .Places) 1)}}
-        <nav class="place-tabs" aria-label="Pilih lokasi stiker QR">
-          {{range .Places}}
-          <a class="place-tab {{if eq .Slug $.Place.Slug}}place-tab--active{{end}}" href="/atur/print-qr?place={{.Slug}}">{{.Name}}</a>
-          {{end}}
-        </nav>
-        {{end}}
-      </div>
+      <h1>Stiker QR</h1>
     </div>
     <div class="admin-nav">
       <button type="button" class="btn btn--primary btn--sm" onclick="window.print()">Cetak</button>
@@ -22,6 +13,26 @@
 </header>
 
 <main class="container">
+  {{if and .IsSuperAdmin (gt (len .Places) 1)}}
+  <div class="place-dd no-print" data-place-dropdown style="margin-top:10px; margin-bottom:4px;">
+    <button type="button" class="btn btn--secondary place-dd__trigger" data-place-dd-trigger aria-haspopup="listbox" aria-expanded="false">
+      <span class="place-dd__label">Lokasi: {{.Place.Name}}</span>
+      <span aria-hidden="true">&#9662;</span>
+    </button>
+    <div class="place-dd__menu hidden" data-place-dd-menu role="listbox" aria-label="Pilih lokasi stiker QR">
+      <input type="search" class="place-dd__search" data-place-dd-search placeholder="Cari lokasi..." autocomplete="off" aria-label="Cari lokasi">
+      <div class="place-dd__list" data-place-dd-list>
+        {{range .Places}}
+        <a class="place-dd__item {{if eq .Slug $.Place.Slug}}place-dd__item--active{{end}}" href="/atur/print-qr?place={{.Slug}}" data-place-dd-item="{{.Name}} {{.Slug}}" role="option" aria-selected="{{if eq .Slug $.Place.Slug}}true{{else}}false{{end}}">
+          <span>{{.Name}}</span>
+          {{if eq .Slug $.Place.Slug}}<span aria-hidden="true">&#10003;</span>{{end}}
+        </a>
+        {{end}}
+        <p class="place-dd__empty hidden" data-place-dd-empty>Lokasi tidak ditemukan.</p>
+      </div>
+    </div>
+  </div>
+  {{end}}
   <form method="GET" action="/atur/print-qr" class="qr-url-bar no-print">
     <input type="hidden" name="place" value="{{.Place.Slug}}">
     <div class="field" style="margin:0; flex:1 1 220px;">
@@ -72,7 +83,9 @@
     {{end}}
     <a class="drawer__link drawer__link--active" href="/atur/print-qr?place={{.Place.Slug}}" aria-current="page">Stiker QR Pintu</a>
     {{if .IsSuperAdmin}}
+    <a class="drawer__link" href="/atur/keuangan">Rekap Keuangan &amp; Kas</a>
     <a class="drawer__link" href="/atur/bank">Rekening Bank Transfer</a>
+    <a class="drawer__link" href="/atur/notifikasi">Notifikasi WhatsApp</a>
     <a class="drawer__link" href="/atur/users">Pengguna &amp; Role</a>
     {{end}}
     <a class="drawer__link" href="/?place={{.Place.Slug}}" target="_blank" rel="noopener">Home (Tampilan Publik) &#8599;</a>

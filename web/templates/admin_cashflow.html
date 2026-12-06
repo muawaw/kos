@@ -1,0 +1,181 @@
+{{define "content"}}
+<header class="site-header">
+  <div class="container header-inner">
+    <div class="header-left">
+      <a class="btn btn--secondary btn--sm" href="/atur" aria-label="Kembali ke Dashboard">&#8592; Kembali</a>
+      <h1>Keuangan</h1>
+    </div>
+    <div class="admin-nav">
+      <button type="button" class="btn btn--primary btn--sm" id="btn-open-create-cashflow">+ Catat</button>
+      <button type="button" class="btn btn--secondary btn--sm" data-open-menu aria-expanded="false">&#9776; Menu</button>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+  <form method="GET" action="/atur/keuangan" class="toolbar" style="gap:8px; align-items:flex-end; flex-wrap:wrap; margin-bottom:14px;">
+    <div class="field" style="margin:0; flex:1 1 160px;">
+      <label for="cf-filter-place">Lokasi</label>
+      <select id="cf-filter-place" name="place">
+        <option value="">Semua Lokasi (Gabungan)</option>
+        {{range .Places}}
+        <option value="{{.Slug}}" {{if eq .Slug $.FilterPlace}}selected{{end}}>{{.Name}}</option>
+        {{end}}
+      </select>
+    </div>
+    <div class="field" style="margin:0; flex:1 1 140px;">
+      <label for="cf-filter-month">Bulan</label>
+      <input id="cf-filter-month" name="month" type="month" value="{{.FilterMonth}}">
+    </div>
+    <div class="field" style="margin:0; flex:1 1 120px;">
+      <label for="cf-filter-kind">Jenis</label>
+      <select id="cf-filter-kind" name="kind">
+        <option value="" {{if eq .FilterKind ""}}selected{{end}}>Semua</option>
+        <option value="IN" {{if eq .FilterKind "IN"}}selected{{end}}>Kas Masuk</option>
+        <option value="OUT" {{if eq .FilterKind "OUT"}}selected{{end}}>Kas Keluar</option>
+      </select>
+    </div>
+    <button type="submit" class="btn btn--secondary">Filter</button>
+    {{if .FilterMonth}}
+    <a class="btn btn--secondary" href="/atur/keuangan?place={{.FilterPlace}}&kind={{.FilterKind}}&all_months=1">Semua Bulan</a>
+    {{end}}
+  </form>
+
+  <section class="cf-grid" aria-label="Ringkasan arus kas">
+    <a class="cf-card cf-card--in {{if eq .FilterKind "IN"}}cf-card--active{{end}}" href="/atur/keuangan?place={{.FilterPlace}}&month={{.FilterMonth}}&kind=IN{{if eq .FilterMonth ""}}&all_months=1{{end}}">
+      <span class="cf-card__label">Kas Masuk</span>
+      <strong class="cf-card__value num">{{formatIDR .Summary.TotalIn}}</strong>
+      <span class="cf-card__hint">Tap untuk filter masuk</span>
+    </a>
+    <a class="cf-card cf-card--out {{if eq .FilterKind "OUT"}}cf-card--active{{end}}" href="/atur/keuangan?place={{.FilterPlace}}&month={{.FilterMonth}}&kind=OUT{{if eq .FilterMonth ""}}&all_months=1{{end}}">
+      <span class="cf-card__label">Kas Keluar</span>
+      <strong class="cf-card__value num">{{formatIDR .Summary.TotalOut}}</strong>
+      <span class="cf-card__hint">Tap untuk filter keluar</span>
+    </a>
+    <a class="cf-card cf-card--net {{if eq .FilterKind ""}}cf-card--active{{end}}" href="/atur/keuangan?place={{.FilterPlace}}&month={{.FilterMonth}}{{if eq .FilterMonth ""}}&all_months=1{{end}}">
+      <span class="cf-card__label">Saldo (Balance)</span>
+      <strong class="cf-card__value num">{{formatIDR .Summary.Net}}</strong>
+      <span class="cf-card__hint">Tap untuk lihat semua</span>
+    </a>
+  </section>
+
+  <div id="cashflow-notice" class="alert hidden" role="status" aria-live="polite"></div>
+
+  {{if eq (len .Entries) 0}}
+  <div class="empty-state" role="status">
+    <p>Belum ada catatan transaksi untuk filter ini. Pembayaran kamar yang lunas otomatis masuk di sini, atau klik "+ Catat" untuk input commitment fee dan biaya operasional.</p>
+  </div>
+  {{else}}
+  <section class="admin-list" aria-label="Daftar jurnal keuangan">
+    {{range .Entries}}
+    <article class="admin-row">
+      <div class="admin-row__info">
+        <div class="user-row__head">
+          <h2 class="room-card__name">{{.Category}}</h2>
+          {{if eq .Kind "IN"}}
+            <span class="badge badge--paid num">+ {{formatIDR .AmountIDR}}</span>
+          {{else}}
+            <span class="badge badge--unpaid num">- {{formatIDR .AmountIDR}}</span>
+          {{end}}
+          {{if .InvoiceID}}
+            <span class="badge badge--vacant">Otomatis</span>
+          {{end}}
+        </div>
+        <p class="helper" style="margin:4px 0 0;">
+          <span class="num">{{.EntryDate}}</span> · {{if .PlaceName}}{{.PlaceName}}{{else}}Umum / Semua Lokasi{{end}}{{if .Description}} · {{.Description}}{{end}}
+        </p>
+      </div>
+      {{if not .InvoiceID}}
+      <div class="admin-row__actions">
+        <button
+          type="button"
+          class="btn btn--secondary btn--sm"
+          data-edit-cashflow="{{.ID}}"
+          data-date="{{.EntryDate}}"
+          data-place="{{.PlaceSlug}}"
+          data-kind="{{.Kind}}"
+          data-category="{{.Category}}"
+          data-amount="{{.AmountIDR}}"
+          data-desc="{{.Description}}"
+        >Edit</button>
+        <button type="button" class="btn btn--danger btn--sm" data-delete-cashflow="{{.ID}}" data-label="{{.Category}} ({{formatIDR .AmountIDR}})">Hapus</button>
+      </div>
+      {{end}}
+    </article>
+    {{end}}
+  </section>
+  {{end}}
+</main>
+
+<dialog id="dialog-cashflow" class="sheet" aria-labelledby="cashflow-dialog-title">
+  <h2 id="cashflow-dialog-title">Catat Transaksi Kas</h2>
+  <div class="alert alert--error hidden" data-dialog-error role="alert"></div>
+  <form id="form-cashflow">
+    <input type="hidden" id="cf-id" value="">
+    <div class="field">
+      <label for="cf-kind">Jenis Transaksi</label>
+      <select id="cf-kind" name="kind" required>
+        <option value="IN">Kas Masuk (Commitment Fee / Lainnya)</option>
+        <option value="OUT">Kas Keluar (Biaya Operasional)</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="cf-category">Kategori</label>
+      <input id="cf-category" name="category" type="text" list="cf-category-presets" placeholder="Contoh: Commitment Fee, Listrik, Perawatan" required>
+      <datalist id="cf-category-presets">
+        <option value="Commitment Fee">
+        <option value="Operasional">
+        <option value="Listrik & Air">
+        <option value="Perawatan & Perbaikan">
+        <option value="Kebersihan">
+        <option value="Pemasukan Lainnya">
+      </datalist>
+    </div>
+    <div class="field">
+      <label for="cf-place">Lokasi</label>
+      <select id="cf-place" name="place_slug">
+        <option value="">Umum / Semua Lokasi</option>
+        {{range .Places}}
+        <option value="{{.Slug}}" {{if eq .Slug $.FilterPlace}}selected{{end}}>{{.Name}}</option>
+        {{end}}
+      </select>
+    </div>
+    <div class="field">
+      <label for="cf-date">Tanggal</label>
+      <input id="cf-date" name="entry_date" type="date" value="{{.Today}}" required>
+    </div>
+    <div class="field">
+      <label for="cf-amount">Nominal (Rp)</label>
+      <input id="cf-amount" name="amount_idr" type="text" inputmode="numeric" data-rupiah-input placeholder="Contoh: 250.000" required>
+    </div>
+    <div class="field">
+      <label for="cf-desc">Catatan / Keterangan</label>
+      <input id="cf-desc" name="description" type="text" placeholder="Contoh: DP booking kamar 102 / Bayar token listrik">
+    </div>
+    <div class="sheet__actions">
+      <button type="button" class="btn btn--secondary" data-close-dialog>Batal</button>
+      <button type="submit" class="btn btn--primary">Simpan</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="admin-menu-drawer" class="drawer" aria-label="Menu navigasi admin">
+  <div class="drawer__head">
+    <strong>Menu Admin</strong>
+    <button type="button" class="btn btn--secondary btn--sm" data-close-dialog>Tutup</button>
+  </div>
+  <nav class="drawer__nav">
+    <a class="drawer__link" href="/atur">Dashboard Lokasi</a>
+    <a class="drawer__link" href="/atur/verifikasi">Verifikasi Pembayaran</a>
+    <a class="drawer__link drawer__link--active" href="/atur/keuangan" aria-current="page">Rekap Keuangan &amp; Kas</a>
+    <a class="drawer__link" href="/atur/print-qr">Stiker QR Pintu</a>
+    <a class="drawer__link" href="/atur/bank">Rekening Bank Transfer</a>
+    <a class="drawer__link" href="/atur/notifikasi">Notifikasi WhatsApp</a>
+    <a class="drawer__link" href="/atur/users">Pengguna &amp; Role</a>
+    <a class="drawer__link" href="/">Status Kamar (Beranda)</a>
+    <form method="POST" action="/atur/logout" style="margin:8px 0 0;">
+      <button type="submit" class="btn btn--danger btn--full">Keluar</button>
+    </form>
+  </nav>
+</dialog>
+{{end}}

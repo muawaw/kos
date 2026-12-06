@@ -517,6 +517,29 @@ dialog.drawer {
 .drawer__link--active { background: var(--accent-pill); color: var(--accent-hover); }
 
 /* Print QR & Mobile tweaks */
+.place-dd { position: relative; display: inline-block; max-width: 100%; margin-top: 6px; }
+.place-dd__trigger { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; max-width: 100%; }
+.place-dd__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.place-dd__menu { position: absolute; left: 0; top: calc(100% + 6px); z-index: 40; width: min(300px, calc(100vw - 32px)); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); box-shadow: 0 10px 28px rgba(28, 25, 23, 0.14); padding: 8px; }
+.place-dd__search { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 0.9rem; margin-bottom: 6px; }
+.place-dd__list { max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.place-dd__item { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 8px 10px; border-radius: 8px; color: var(--ink); text-decoration: none; font-size: 0.925rem; }
+.place-dd__item:hover, .place-dd__item:focus-visible { background: var(--surface-subtle); }
+.place-dd__item--active { background: var(--accent-pill); color: var(--accent-hover); font-weight: 600; }
+.place-dd__empty { margin: 8px; font-size: 0.875rem; color: var(--ink-muted); text-align: center; }
+
+/* Cashflow summary dashboard cards */
+.cf-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+@media (max-width: 599px) { .cf-grid { grid-template-columns: 1fr; } }
+.cf-card { display: flex; flex-direction: column; gap: 4px; padding: 14px; background: var(--surface); border: 1.5px solid var(--border); border-radius: var(--radius-card); text-decoration: none; color: var(--ink); min-height: 44px; }
+.cf-card:hover { border-color: var(--accent); }
+.cf-card--active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-pill); }
+.cf-card__label { font-size: 0.8rem; font-weight: 600; color: var(--ink-muted); }
+.cf-card__value { font-size: 1.2rem; font-weight: 700; }
+.cf-card--in .cf-card__value { color: #15803D; }
+.cf-card--out .cf-card__value { color: #B91C1C; }
+.cf-card__hint { font-size: 0.75rem; color: var(--ink-muted); }
+
 .qr-url-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin: 14px 0 12px; padding: 14px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); }
 .sticker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; margin-top: 14px; }
 .sticker-card { background: #FFFFFF; border: 2px solid var(--ink); border-radius: var(--radius-card); padding: 16px; text-align: center; break-inside: avoid; }

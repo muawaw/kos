@@ -7,7 +7,7 @@
         <a class="btn btn--secondary btn--sm" href="/atur" aria-label="Kembali ke Dashboard">&#8592; Kembali</a>
         {{end}}
         <div class="header-brand">
-          <h1>Status {{if .ActivePlace}}{{.ActivePlace.Name}}{{else}}Kosan{{end}}</h1>
+          <h1>{{if .ActivePlace}}{{.ActivePlace.Name}}{{else}}Kosan{{end}}</h1>
           <p class="helper header-meta">
             <span>{{.PeriodLabel}}</span>
             {{if .User}}

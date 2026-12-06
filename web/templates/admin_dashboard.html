@@ -116,7 +116,7 @@
             {{end}}
           {{end}}
           {{if $.CanManageRooms}}
-          <button type="button" class="btn btn--secondary" data-open-edit-tenant="{{.RoomNumber}}" data-place="{{$.Place.Slug}}" data-tenant-name="{{.TenantName}}" data-due-day="{{.DueDay}}">
+          <button type="button" class="btn btn--secondary" data-open-edit-tenant="{{.RoomNumber}}" data-place="{{$.Place.Slug}}" data-tenant-name="{{.TenantName}}" data-due-day="{{.DueDay}}" data-checkin="{{.CheckInDate}}">
             Edit Penghuni
           </button>
           <button type="button" class="btn btn--secondary" data-open-edit-room="{{.RoomNumber}}" data-place="{{$.Place.Slug}}" data-floor="{{.Floor}}" data-price="{{.MonthlyPrice}}" data-due-day="{{.DueDay}}">
@@ -168,6 +168,7 @@
     {{end}}
     {{if .CanManageBanks}}
     <a class="drawer__link" href="/atur/bank">Rekening Bank Transfer</a>
+    <a class="drawer__link" href="/atur/keuangan">Rekap Keuangan &amp; Kas</a>
     <a class="drawer__link" href="/atur/notifikasi">Notifikasi WhatsApp</a>
     {{end}}
     {{if .CanManageUsers}}
@@ -259,6 +260,11 @@
       <p class="helper">Nomor HP langsung diacak (enkripsi) demi keamanan data.</p>
     </div>
     <div class="field">
+      <label for="assign-checkin">Tanggal Masuk</label>
+      <input id="assign-checkin" name="check_in_date" type="date">
+      <p class="helper">Jika kurang dari 30 hari sampai jatuh tempo, tagihan bulan pertama dihitung tarif harian (Harga / 30 × hari).</p>
+    </div>
+    <div class="field">
       <label for="assign-due-day">Tanggal Jatuh Tempo Tiap Bulan</label>
       <input id="assign-due-day" name="due_day" type="number" min="1" max="28" value="5" required>
     </div>
@@ -278,6 +284,11 @@
     <div class="field">
       <label for="edit-tenant-name">Nama Penghuni</label>
       <input id="edit-tenant-name" type="text" required>
+    </div>
+    <div class="field">
+      <label for="edit-tenant-checkin">Tanggal Masuk</label>
+      <input id="edit-tenant-checkin" type="date">
+      <p class="helper">Dipakai untuk hitung tarif harian (prorata / 30 hari) pada bulan pertama masuk.</p>
     </div>
     <div class="field">
       <label for="edit-tenant-due">Tanggal Jatuh Tempo Tiap Bulan</label>

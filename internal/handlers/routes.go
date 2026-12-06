@@ -95,6 +95,7 @@ func (s *Server) RouteTable() []Route {
 		{Method: "GET", Path: "/atur/proofs/{id}/image", Access: "auth:payment.verify", Page: "media", Handler: s.handleProofImage},
 		{Method: "GET", Path: "/atur/bank", Access: "auth:bank.manage", Page: "admin_bank.html", Handler: s.handleAdminBankPage},
 		{Method: "GET", Path: "/atur/notifikasi", Access: "auth:super_admin|admin_user", Page: "admin_notifikasi.html", Handler: s.handleAdminNotifyPage},
+		{Method: "GET", Path: "/atur/keuangan", Access: "auth:super_admin|admin_user", Page: "admin_cashflow.html", Handler: s.handleAdminCashflowPage},
 		{Method: "GET", Path: "/atur/users", Access: "auth:user.manage|role.manage", Page: "admin_users.html", Handler: s.handleAdminUsersPage},
 
 		// Admin Mutation APIs
@@ -117,6 +118,9 @@ func (s *Server) RouteTable() []Route {
 		{Method: "POST", Path: "/api/atur/notifikasi", Access: "auth:super_admin|admin_user", Page: "api", Handler: s.handleAdminCreateNotifyPhone},
 		{Method: "POST", Path: "/api/atur/notifikasi/toggle", Access: "auth:super_admin|admin_user", Page: "api", Handler: s.handleAdminToggleNotifyPhone},
 		{Method: "POST", Path: "/api/atur/notifikasi/delete", Access: "auth:super_admin|admin_user", Page: "api", Handler: s.handleAdminDeleteNotifyPhone},
+		{Method: "POST", Path: "/api/atur/keuangan", Access: "auth:super_admin|admin_user", Page: "api", Handler: s.handleAdminCreateCashflow},
+		{Method: "POST", Path: "/api/atur/keuangan/update", Access: "auth:super_admin|admin_user", Page: "api", Handler: s.handleAdminUpdateCashflow},
+		{Method: "POST", Path: "/api/atur/keuangan/delete", Access: "auth:super_admin|admin_user", Page: "api", Handler: s.handleAdminDeleteCashflow},
 		{Method: "POST", Path: "/api/atur/invoice/status", Access: "auth:payment.verify", Page: "api", Handler: s.handleAdminInvoiceStatus},
 		{Method: "POST", Path: "/api/atur/proofs/approve", Access: "auth:payment.verify", Page: "api", Handler: s.handleApproveProof},
 		{Method: "POST", Path: "/api/atur/proofs/reject", Access: "auth:payment.verify", Page: "api", Handler: s.handleRejectProof},

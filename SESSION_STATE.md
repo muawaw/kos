@@ -1,19 +1,20 @@
 # Session State
 
-- **Last updated**: 2026-12-04 22:38 WIB
+- **Last updated**: 2026-12-06 20:00 WIB
 - **Strictness profile**: moderate | **Auto-update**: true
 - **Context load**: unknown
-- **Current focus**: Login-first `/` entry, index-dashboard data sync, full CRUD (including place slug rename/delete), and hierarchical RBAC roles — all implemented and passing `go test ./...` locally, ready for commit and VPS deploy.
+- **Current focus**: Tanggal Masuk + 30-day prorate billing, Admin/Super Admin Cashflow Recap (`/atur/keuangan`), and searchable location dropdown on `/atur/print-qr` — implemented and verified locally.
 
 ## Active Files in Scope
 
+- `web/templates/index.html`, `internal/handlers/manage.go`
 - `internal/db/roles.go`, `internal/db/users.go`, `internal/db/sqlite.go`, `internal/db/banks.go`, `internal/db/proofs.go`
 - `internal/vault/vault.go`, `internal/vault/crypto.go`
 - `internal/notify/fonnte.go`, `internal/notify/fonnte_test.go`, `cmd/server/main.go`, `.env.example`
-- `internal/handlers/routes.go`, `internal/handlers/handlers.go`, `internal/handlers/manage.go`, `internal/handlers/proofs.go`, `internal/handlers/roles.go`
-- `web/templates/admin_login.html`, `web/templates/index.html`, `web/templates/admin_places.html`, `web/templates/admin_dashboard.html`, `web/templates/admin_bank.html`, `web/templates/admin_verifikasi.html`, `web/templates/admin_users.html`, `web/templates/layout.html`
+- `internal/handlers/routes.go`, `internal/handlers/handlers.go`, `internal/handlers/proofs.go`, `internal/handlers/roles.go`
+- `web/templates/admin_login.html`, `web/templates/admin_places.html`, `web/templates/admin_dashboard.html`, `web/templates/admin_bank.html`, `web/templates/admin_verifikasi.html`, `web/templates/admin_notifikasi.html`, `web/templates/admin_users.html`, `web/templates/layout.html`
 - `web/static/app.js`, `web/static/app.css`
-- `deploy/deploy_vps.sh`, `.github/workflows/deploy.yml`, `.gitignore`
+- `README.md`, `vps_notes.md`, `Dockerfile`, `deploy/deploy_vps.sh`, `.github/workflows/deploy.yml`, `.gitignore`
 
 ## Completed and Verified Work
 
@@ -26,6 +27,11 @@
 - **Fonnte WhatsApp Notifications**: Added AES-256-GCM `PhoneEnc` to `vault.TenantAssignment` (decrypted in memory only; legacy tenants without `PhoneEnc` skipped gracefully), zero-dep `internal/notify/fonnte.go` client (`FONNTE_TOKEN`, 10s timeout, async sends), `notification_logs` deduplication table (`due_d3`, `paid_receipt`), daily 09:00 WIB D-3 reminder scheduler in `cmd/server/main.go`, and payment-success/rejection WhatsApp triggers across Midtrans webhook, proof approve/reject, OCR auto-approve, and admin manual PAID toggle.
 - **Hardening, Error Handling & Low-Volume Logging**: Added panic recovery + stdout-only `withLoggingAndRecovery` middleware (logs only 5xx, 401/403/429, and state-changing API/auth calls to `journalctl`; skips static/polling GETs; zero disk log files), capped VPS `journald` to 50MB / 7 days in `deploy/setup_vps.sh`, added console-only API/global error logging + friendly HTTP error mapping in `app.js`, fixed Midtrans `order_id` space sanitization, auto-repaired legacy `payment_proofs` FK (`invoices_old`), added sandbox QR URL helper, Rupiah live thousand-separator inputs, and proof image lightbox modal with Close button.
 - **OCR Strict Validation, Delayed Non-QRIS Receipts & Admin Transaction Alerts**: Hardened `internal/ocr/ocr.go` to validate Bank Name, Bank Account, Recipient Name (against active DB bank account), Indonesian bank/e-wallet receipt structure (anti-Notes-spoofing), exact amount, success status, and 24h timestamp window; auto-rejects transfers to wrong accounts (sends WA rejection), routes cut bank/long-name/amount/age cases to manual review (alerts admins), and auto-approves only full strict matches with 10–30 min delayed WA receipts so QRIS stays realtime; added `/atur/notifikasi` (`admin_notify_phones`) so all active admin/owner numbers receive immediate WhatsApp alerts on every transaction outcome (paid/LUNAS with bank-history check reminder, rejected/failed, and pending manual verification), deduplicated via `notification_logs`.
+- **Public Release Prep & Bilingual Docs**: Audited repo for secrets, sanitized personal domain references, updated `Dockerfile` (defaults + `HEALTHCHECK`), wired optional bootstrap GitHub Secrets in `deploy/deploy_vps.sh` and `.github/workflows/deploy.yml`, and rewrote `README.md` and `vps_notes.md` in Bahasa Indonesia + English (including security/UU PDP disclaimer and author note). Pushed to `origin/main` (`ce51bc9`, `b8259d1`).
+- **Tanggal Masuk & Flat-30 Prorate Billing**: Added `rooms.check_in_date`, `db.CalculateProrate` (`(monthlyPrice / 30) * daysUntilDue` for first month < 30 days), Tanggal Masuk inputs in Assign/Edit Tenant modals (`admin_dashboard.html`), and daily-rate prorate notice on `/<place>/bayar/<room>` (`bayar.html`).
+- **Cashflow Recap & Accounting Journal (`/atur/keuangan`)**: Added `cashflow_entries` table (`internal/db/cashflow.go`) with automatic injection of paid invoices (`MarkInvoicePaid` + idempotent backfill), manual IN/OUT CRUD for commitment fees and operational costs, location/month/kind filters + all-location aggregation, gated to `admin_user` and `super_admin` (`internal/handlers/cashflow.go`, `web/templates/admin_cashflow.html`).
+- **Searchable Location Picker on Print QR**: Replaced location pill bar in `web/templates/print_qr.html` with a mobile-friendly searchable dropdown (`#qr-place-search` + `#qr-place-select`).
+- **Mobile-First PWA Header & Dropdown Polish**: Shortened all `<header>` `<h1>` titles to 1–2 words and removed verbose header subtitles across all templates (`admin_bank.html`, `admin_cashflow.html`, `admin_login.html`, `admin_notifikasi.html`, `admin_places.html`, `admin_users.html`, `admin_verifikasi.html`, `print_qr.html`, `index.html`); moved single-button searchable location dropdown (`[data-place-dropdown]`) into `<main>` on `print_qr.html` and `admin_verifikasi.html`; fixed `dialog-cashflow` close binding and added clickable 3-card cashflow summary dashboard (`Kas Masuk`, `Kas Keluar`, `Saldo`).
 - **Verification**: `go test -count=1 ./...` passes across all 7 packages (`db`, `gateway`, `handlers`, `notify`, `ocr`, `storage`, `vault`) and `go build ./...` passes.
 
 ## Architecture Notes & Guardrails
@@ -38,10 +44,9 @@
 ## Active Blockers or Open Questions
 
 - Midtrans account activation still pending: `/opt/kosan/.env` still has `PAYMENT_IS_PRODUCTION=false` and placeholder `MIDTRANS_SERVER_KEY`.
-- Changes are local and uncommitted; not yet deployed to VPS (`https://<APP_DOMAIN>/`).
 
 ## Exact Next Step
 
-1. Review `git status` / `git diff` in `kosan/`, commit and push, then deploy to VPS via `bash deploy/deploy_vps.sh`.
-2. Smoke-test login on `https://<APP_DOMAIN>/`, place slug rename/delete, and role hierarchy in browser.
+1. Edit `web/templates/index.html` and `internal/handlers/manage.go` per next task requirements.
+2. Run `go test -count=1 ./...` after edits, then commit and push.
 3. Once Midtrans is approved, set `PAYMENT_IS_PRODUCTION=true` and real `MIDTRANS_SERVER_KEY` in `/opt/kosan/.env`, then `sudo systemctl restart kosan`.

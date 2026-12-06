@@ -143,6 +143,7 @@
     var placeSlug = getActivePlace(payForm);
     var roomSelect = document.getElementById("room-select");
     var selectedPriceEl = document.getElementById("selected-price");
+    var prorateNotice = document.getElementById("prorate-notice");
     var roomPaidNotice = document.getElementById("room-paid-notice");
     var payFields = document.getElementById("pay-fields");
     var phoneInput = document.getElementById("phone");
@@ -175,6 +176,21 @@
       var opt = roomSelect.options[roomSelect.selectedIndex];
       if (!opt) return;
       if (selectedPriceEl) selectedPriceEl.textContent = opt.getAttribute("data-price-fmt") || "";
+      if (prorateNotice) {
+        var isProrated = opt.getAttribute("data-prorated") === "true";
+        if (isProrated) {
+          var days = opt.getAttribute("data-prorate-days") || "";
+          var daily = opt.getAttribute("data-daily-rate-fmt") || "";
+          var monthly = opt.getAttribute("data-monthly-price-fmt") || "";
+          prorateNotice.innerHTML =
+            "<strong>Tarif Harian (Prorata &lt; 30 Hari):</strong> " +
+            days + " hari \u00d7 " + daily + "/hari (dari harga bulanan " + monthly + " / 30). Bulan berikutnya kembali ke tarif bulanan penuh.";
+          prorateNotice.classList.remove("hidden");
+        } else {
+          prorateNotice.textContent = "";
+          prorateNotice.classList.add("hidden");
+        }
+      }
       var isPaid = opt.getAttribute("data-paid") === "true";
       if (roomPaidNotice) roomPaidNotice.classList.toggle("hidden", !isPaid);
       if (payFields) payFields.classList.toggle("hidden", isPaid);
@@ -871,6 +887,8 @@
       document.getElementById("assign-room-input").value = room;
       document.getElementById("assign-tenant-name").value = "";
       document.getElementById("assign-phone").value = "";
+      var assignCheckin = document.getElementById("assign-checkin");
+      if (assignCheckin) assignCheckin.value = new Date().toISOString().slice(0, 10);
       document.getElementById("assign-due-day").value = btn.getAttribute("data-due-day") || "5";
       assignDialog.showModal();
     });
@@ -880,12 +898,14 @@
   if (assignForm) {
     assignForm.addEventListener("submit", function (e) {
       e.preventDefault();
+      var assignCheckin = document.getElementById("assign-checkin");
       postJSON("/api/atur/assign", {
         place_slug: document.getElementById("assign-place-input").value,
         room_number: document.getElementById("assign-room-input").value,
         tenant_name: document.getElementById("assign-tenant-name").value.trim(),
         phone: document.getElementById("assign-phone").value.trim(),
-        due_day: parseInt(document.getElementById("assign-due-day").value, 10)
+        due_day: parseInt(document.getElementById("assign-due-day").value, 10),
+        check_in_date: assignCheckin ? assignCheckin.value : ""
       }, { dialog: assignDialog, form: assignForm, fallbackError: "Gagal menyimpan penghuni." });
     });
   }
@@ -900,6 +920,8 @@
       document.getElementById("edit-tenant-room").value = room;
       document.getElementById("edit-tenant-name").value = btn.getAttribute("data-tenant-name") || "";
       document.getElementById("edit-tenant-due").value = btn.getAttribute("data-due-day") || "5";
+      var editCheckin = document.getElementById("edit-tenant-checkin");
+      if (editCheckin) editCheckin.value = btn.getAttribute("data-checkin") || "";
       document.getElementById("edit-tenant-phone").value = "";
       editTenantDlg.showModal();
     });
@@ -909,11 +931,13 @@
   if (editTenantForm) {
     editTenantForm.addEventListener("submit", function (e) {
       e.preventDefault();
+      var editCheckin = document.getElementById("edit-tenant-checkin");
       postJSON("/api/atur/tenant/update", {
         place_slug: document.getElementById("edit-tenant-place").value,
         room_number: document.getElementById("edit-tenant-room").value,
         tenant_name: document.getElementById("edit-tenant-name").value.trim(),
         due_day: parseInt(document.getElementById("edit-tenant-due").value, 10),
+        check_in_date: editCheckin ? editCheckin.value : "",
         phone: document.getElementById("edit-tenant-phone").value.trim()
       }, { dialog: editTenantDlg, form: editTenantForm, fallbackError: "Gagal mengubah data penghuni." });
     });
@@ -1552,6 +1576,142 @@
       postJSON("/api/atur/notifikasi/delete", { id: id }, {
         notice: showNotifyNotice,
         fallbackError: "Gagal menghapus nomor notifikasi."
+      }).then(function (ok) {
+        if (!ok) btn.disabled = false;
+      });
+    });
+  });
+
+  // Single-button searchable location dropdown (/atur/print-qr, /atur/verifikasi)
+  document.querySelectorAll("[data-place-dropdown]").forEach(function (dd) {
+    var trigger = dd.querySelector("[data-place-dd-trigger]");
+    var menu = dd.querySelector("[data-place-dd-menu]");
+    var search = dd.querySelector("[data-place-dd-search]");
+    var items = Array.prototype.slice.call(dd.querySelectorAll("[data-place-dd-item]"));
+    var emptyEl = dd.querySelector("[data-place-dd-empty]");
+    if (!trigger || !menu) return;
+
+    function closeMenu() {
+      menu.classList.add("hidden");
+      trigger.setAttribute("aria-expanded", "false");
+    }
+    function openMenu() {
+      menu.classList.remove("hidden");
+      trigger.setAttribute("aria-expanded", "true");
+      if (search) {
+        search.value = "";
+        filterItems("");
+        search.focus();
+      }
+    }
+    function filterItems(q) {
+      var needle = q.trim().toLowerCase();
+      var shown = 0;
+      items.forEach(function (el) {
+        var hay = (el.getAttribute("data-place-dd-item") || el.textContent || "").toLowerCase();
+        var match = !needle || hay.indexOf(needle) !== -1;
+        el.classList.toggle("hidden", !match);
+        if (match) shown++;
+      });
+      if (emptyEl) emptyEl.classList.toggle("hidden", shown > 0);
+    }
+
+    trigger.addEventListener("click", function (e) {
+      e.stopPropagation();
+      if (menu.classList.contains("hidden")) openMenu();
+      else closeMenu();
+    });
+    if (search) {
+      search.addEventListener("input", function () { filterItems(search.value); });
+      search.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") { closeMenu(); trigger.focus(); }
+      });
+    }
+    document.addEventListener("click", function (e) {
+      if (!dd.contains(e.target)) closeMenu();
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !menu.classList.contains("hidden")) {
+        closeMenu();
+        trigger.focus();
+      }
+    });
+  });
+
+  // Cashflow recap CRUD (/atur/keuangan)
+  var cashflowDlg = document.getElementById("dialog-cashflow");
+  bindDialogClose(cashflowDlg);
+  var cashflowForm = document.getElementById("form-cashflow");
+  var cashflowNotice = document.getElementById("cashflow-notice");
+  function showCashflowNotice(msg, isError) {
+    if (!cashflowNotice) return;
+    cashflowNotice.textContent = msg;
+    cashflowNotice.className = "alert " + (isError ? "alert--error" : "alert--success");
+  }
+  var openCreateCashflowBtn = document.getElementById("btn-open-create-cashflow");
+  if (openCreateCashflowBtn && cashflowDlg) {
+    openCreateCashflowBtn.addEventListener("click", function () {
+      clearDialogError(cashflowDlg);
+      document.getElementById("cashflow-dialog-title").textContent = "Catat Transaksi Kas";
+      document.getElementById("cf-id").value = "";
+      document.getElementById("cf-kind").value = "IN";
+      document.getElementById("cf-category").value = "";
+      document.getElementById("cf-amount").value = "";
+      document.getElementById("cf-desc").value = "";
+      cashflowDlg.showModal();
+    });
+  }
+  document.querySelectorAll("[data-edit-cashflow]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (!cashflowDlg) return;
+      clearDialogError(cashflowDlg);
+      document.getElementById("cashflow-dialog-title").textContent = "Edit Transaksi Kas";
+      document.getElementById("cf-id").value = btn.getAttribute("data-edit-cashflow") || "";
+      document.getElementById("cf-date").value = btn.getAttribute("data-date") || "";
+      document.getElementById("cf-place").value = btn.getAttribute("data-place") || "";
+      document.getElementById("cf-kind").value = btn.getAttribute("data-kind") || "IN";
+      document.getElementById("cf-category").value = btn.getAttribute("data-category") || "";
+      var rawAmt = btn.getAttribute("data-amount") || "";
+      document.getElementById("cf-amount").value = rawAmt ? rawAmt.replace(/\B(?=(\d{3})+(?!\d))/g, ".") : "";
+      document.getElementById("cf-desc").value = btn.getAttribute("data-desc") || "";
+      cashflowDlg.showModal();
+    });
+  });
+  if (cashflowForm) {
+    cashflowForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var idVal = parseInt(document.getElementById("cf-id").value || "0", 10);
+      var amtDigits = (document.getElementById("cf-amount").value || "").replace(/\D/g, "");
+      var payload = {
+        entry_date: document.getElementById("cf-date").value,
+        place_slug: document.getElementById("cf-place").value,
+        kind: document.getElementById("cf-kind").value,
+        category: document.getElementById("cf-category").value.trim(),
+        amount_idr: parseInt(amtDigits || "0", 10),
+        description: document.getElementById("cf-desc").value.trim()
+      };
+      var endpoint = "/api/atur/keuangan";
+      if (idVal > 0) {
+        payload.id = idVal;
+        endpoint = "/api/atur/keuangan/update";
+      }
+      postJSON(endpoint, payload, {
+        dialog: cashflowDlg,
+        form: cashflowForm,
+        notice: showCashflowNotice,
+        fallbackError: "Gagal menyimpan transaksi kas."
+      });
+    });
+  }
+  document.querySelectorAll("[data-delete-cashflow]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var id = parseInt(btn.getAttribute("data-delete-cashflow"), 10);
+      var label = btn.getAttribute("data-label") || "transaksi ini";
+      if (!window.confirm("Yakin mau hapus catatan " + label + "?")) return;
+      btn.disabled = true;
+      postJSON("/api/atur/keuangan/delete", { id: id }, {
+        notice: showCashflowNotice,
+        fallbackError: "Gagal menghapus transaksi kas."
       }).then(function (ok) {
         if (!ok) btn.disabled = false;
       });

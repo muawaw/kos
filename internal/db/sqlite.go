@@ -148,6 +148,7 @@ type Room struct {
 	IsOccupied   bool
 	DueDay       int
 	TenantName   string
+	CheckInDate  string // YYYY-MM-DD, optional
 }
 
 type Invoice struct {
@@ -173,6 +174,10 @@ type RoomStatus struct {
 	PaidAt            *time.Time
 	InvoiceID         string
 	PendingProofCount int
+	ActiveAmountIDR   int
+	ProrateDays       int
+	DailyRateIDR      int
+	IsProrated        bool
 }
 
 type Store struct {
@@ -234,8 +239,16 @@ func (s *Store) migrateSchema() error {
 	if err := s.SeedDefaultRoles(); err != nil {
 		return err
 	}
+	if err := s.ensureCashflowSchema(); err != nil {
+		return err
+	}
 	if hasOrderID, err := s.hasColumn("invoices", "gateway_order_id"); err == nil && !hasOrderID {
 		if _, err := s.DB.Exec(`ALTER TABLE invoices ADD COLUMN gateway_order_id TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	if hasCheckIn, err := s.hasColumn("rooms", "check_in_date"); err == nil && !hasCheckIn {
+		if _, err := s.DB.Exec(`ALTER TABLE rooms ADD COLUMN check_in_date TEXT NOT NULL DEFAULT ''`); err != nil {
 			return err
 		}
 	}
@@ -518,7 +531,7 @@ func (s *Store) SeedRooms(rooms []Room) error {
 func (s *Store) ListRooms(placeSlug string) ([]Room, error) {
 	placeSlug = s.resolvePlace(placeSlug)
 	rows, err := s.DB.Query(`
-		SELECT place_slug, room_number, floor, monthly_price, is_occupied, due_day, tenant_name
+		SELECT place_slug, room_number, floor, monthly_price, is_occupied, due_day, tenant_name, COALESCE(check_in_date, '')
 		FROM rooms
 		WHERE place_slug = ?
 		ORDER BY floor ASC, room_number ASC
@@ -531,7 +544,7 @@ func (s *Store) ListRooms(placeSlug string) ([]Room, error) {
 	var out []Room
 	for rows.Next() {
 		var r Room
-		if err := rows.Scan(&r.PlaceSlug, &r.RoomNumber, &r.Floor, &r.MonthlyPrice, &r.IsOccupied, &r.DueDay, &r.TenantName); err != nil {
+		if err := rows.Scan(&r.PlaceSlug, &r.RoomNumber, &r.Floor, &r.MonthlyPrice, &r.IsOccupied, &r.DueDay, &r.TenantName, &r.CheckInDate); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -543,10 +556,10 @@ func (s *Store) GetRoom(placeSlug, roomNumber string) (*Room, error) {
 	placeSlug = s.resolvePlace(placeSlug)
 	var r Room
 	err := s.DB.QueryRow(`
-		SELECT place_slug, room_number, floor, monthly_price, is_occupied, due_day, tenant_name
+		SELECT place_slug, room_number, floor, monthly_price, is_occupied, due_day, tenant_name, COALESCE(check_in_date, '')
 		FROM rooms
 		WHERE place_slug = ? AND room_number = ?
-	`, placeSlug, roomNumber).Scan(&r.PlaceSlug, &r.RoomNumber, &r.Floor, &r.MonthlyPrice, &r.IsOccupied, &r.DueDay, &r.TenantName)
+	`, placeSlug, roomNumber).Scan(&r.PlaceSlug, &r.RoomNumber, &r.Floor, &r.MonthlyPrice, &r.IsOccupied, &r.DueDay, &r.TenantName, &r.CheckInDate)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -563,7 +576,7 @@ func (s *Store) ListRoomStatuses(placeSlug, period string) ([]RoomStatus, error)
 		return nil, err
 	}
 	rows, err := s.DB.Query(`
-		SELECT room_number, invoice_id, status, paid_at
+		SELECT room_number, invoice_id, status, paid_at, amount_idr
 		FROM invoices
 		WHERE place_slug = ? AND billing_period = ? AND status IN ('PAID', 'UNPAID')
 		ORDER BY CASE status WHEN 'PAID' THEN 0 ELSE 1 END, created_at DESC
@@ -577,11 +590,13 @@ func (s *Store) ListRoomStatuses(placeSlug, period string) ([]RoomStatus, error)
 		id     string
 		status string
 		paidAt *time.Time
+		amount int
 	})
 	for rows.Next() {
 		var rn, id, st string
 		var paidAt sql.NullTime
-		if err := rows.Scan(&rn, &id, &st, &paidAt); err != nil {
+		var amount int
+		if err := rows.Scan(&rn, &id, &st, &paidAt, &amount); err != nil {
 			return nil, err
 		}
 		if _, exists := byRoom[rn]; !exists {
@@ -594,7 +609,8 @@ func (s *Store) ListRoomStatuses(placeSlug, period string) ([]RoomStatus, error)
 				id     string
 				status string
 				paidAt *time.Time
-			}{id: id, status: st, paidAt: t}
+				amount int
+			}{id: id, status: st, paidAt: t, amount: amount}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -631,10 +647,18 @@ func (s *Store) ListRoomStatuses(placeSlug, period string) ([]RoomStatus, error)
 			PendingProofCount: pendingByRoom[r.RoomNumber],
 		}
 		if r.IsOccupied {
+			amt, days, daily, prorated := CalculateProrate(r.MonthlyPrice, r.DueDay, r.CheckInDate, period)
+			rs.ActiveAmountIDR = amt
+			rs.ProrateDays = days
+			rs.DailyRateIDR = daily
+			rs.IsProrated = prorated
 			if inv, ok := byRoom[r.RoomNumber]; ok {
 				rs.InvoiceID = inv.id
 				rs.InvoiceStatus = inv.status
 				rs.PaidAt = inv.paidAt
+				if inv.amount > 0 {
+					rs.ActiveAmountIDR = inv.amount
+				}
 			} else {
 				rs.InvoiceStatus = "UNPAID"
 			}
@@ -644,10 +668,50 @@ func (s *Store) ListRoomStatuses(placeSlug, period string) ([]RoomStatus, error)
 	return out, nil
 }
 
+// CalculateProrate computes flat 30-day daily-rate billing for a tenant's first billing month:
+// (monthlyPrice / 30) * daysUntilDue when checkInDate falls in the same billing period and days < 30.
+func CalculateProrate(monthlyPrice, dueDay int, checkInDate, period string) (amountIDR, days, dailyRate int, isProrated bool) {
+	dailyRate = (monthlyPrice + 15) / 30
+	checkInDate = strings.TrimSpace(checkInDate)
+	if checkInDate == "" || len(checkInDate) < 7 || checkInDate[:7] != period {
+		return monthlyPrice, 30, dailyRate, false
+	}
+	checkIn, err := time.Parse("2006-01-02", checkInDate)
+	if err != nil {
+		return monthlyPrice, 30, dailyRate, false
+	}
+	if dueDay < 1 || dueDay > 28 {
+		return monthlyPrice, 30, dailyRate, false
+	}
+	due, err := time.Parse("2006-01-02", fmt.Sprintf("%s-%02d", period, dueDay))
+	if err != nil {
+		return monthlyPrice, 30, dailyRate, false
+	}
+	if checkIn.After(due) {
+		due = due.AddDate(0, 1, 0)
+	}
+	n := int(due.Sub(checkIn).Hours() / 24)
+	if n <= 0 || n >= 30 {
+		return monthlyPrice, 30, dailyRate, false
+	}
+	amount := (monthlyPrice*n + 15) / 30
+	return amount, n, dailyRate, true
+}
+
 func (s *Store) AssignRoom(placeSlug, roomNumber, tenantName string, dueDay int, now time.Time) (*Invoice, error) {
+	return s.AssignRoomWithCheckIn(placeSlug, roomNumber, tenantName, dueDay, "", now)
+}
+
+func (s *Store) AssignRoomWithCheckIn(placeSlug, roomNumber, tenantName string, dueDay int, checkInDate string, now time.Time) (*Invoice, error) {
 	placeSlug = s.resolvePlace(placeSlug)
 	if dueDay < 1 || dueDay > 28 {
 		return nil, errors.New("due_day must be between 1 and 28")
+	}
+	checkInDate = strings.TrimSpace(checkInDate)
+	if checkInDate != "" {
+		if _, err := time.Parse("2006-01-02", checkInDate); err != nil {
+			return nil, errors.New("format tanggal masuk tidak valid (YYYY-MM-DD)")
+		}
 	}
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -660,12 +724,13 @@ func (s *Store) AssignRoom(placeSlug, roomNumber, tenantName string, dueDay int,
 		return nil, err
 	}
 	if _, err := tx.Exec(`
-		UPDATE rooms SET is_occupied = 1, due_day = ?, tenant_name = ?
+		UPDATE rooms SET is_occupied = 1, due_day = ?, tenant_name = ?, check_in_date = ?
 		WHERE place_slug = ? AND room_number = ?
-	`, dueDay, strings.TrimSpace(tenantName), placeSlug, roomNumber); err != nil {
+	`, dueDay, strings.TrimSpace(tenantName), checkInDate, placeSlug, roomNumber); err != nil {
 		return nil, err
 	}
-	inv, err := ensureActiveInvoiceTx(tx, placeSlug, roomNumber, price, dueDay, now)
+	invAmount, _, _, _ := CalculateProrate(price, dueDay, checkInDate, now.Format("2006-01"))
+	inv, err := ensureActiveInvoiceTx(tx, placeSlug, roomNumber, invAmount, dueDay, now)
 	if err != nil {
 		return nil, err
 	}
@@ -676,14 +741,25 @@ func (s *Store) AssignRoom(placeSlug, roomNumber, tenantName string, dueDay int,
 }
 
 func (s *Store) UpdateTenant(placeSlug, roomNumber, tenantName string, dueDay int) error {
+	return s.UpdateTenantWithCheckIn(placeSlug, roomNumber, tenantName, dueDay, "", "")
+}
+
+func (s *Store) UpdateTenantWithCheckIn(placeSlug, roomNumber, tenantName string, dueDay int, checkInDate, period string) error {
 	placeSlug = s.resolvePlace(placeSlug)
 	roomNumber = strings.TrimSpace(roomNumber)
 	tenantName = strings.TrimSpace(tenantName)
+	checkInDate = strings.TrimSpace(checkInDate)
 	if dueDay < 1 || dueDay > 28 {
 		return errors.New("due_day must be between 1 and 28")
 	}
+	if checkInDate != "" {
+		if _, err := time.Parse("2006-01-02", checkInDate); err != nil {
+			return errors.New("format tanggal masuk tidak valid (YYYY-MM-DD)")
+		}
+	}
 	var occupied bool
-	err := s.DB.QueryRow(`SELECT is_occupied FROM rooms WHERE place_slug = ? AND room_number = ?`, placeSlug, roomNumber).Scan(&occupied)
+	var monthlyPrice int
+	err := s.DB.QueryRow(`SELECT is_occupied, monthly_price FROM rooms WHERE place_slug = ? AND room_number = ?`, placeSlug, roomNumber).Scan(&occupied, &monthlyPrice)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errors.New("kamar tidak ditemukan")
 	}
@@ -693,11 +769,21 @@ func (s *Store) UpdateTenant(placeSlug, roomNumber, tenantName string, dueDay in
 	if !occupied {
 		return errors.New("kamar sedang kosong")
 	}
-	_, err = s.DB.Exec(`
-		UPDATE rooms SET tenant_name = ?, due_day = ?
+	if _, err = s.DB.Exec(`
+		UPDATE rooms SET tenant_name = ?, due_day = ?, check_in_date = ?
 		WHERE place_slug = ? AND room_number = ? AND is_occupied = 1
-	`, tenantName, dueDay, placeSlug, roomNumber)
-	return err
+	`, tenantName, dueDay, checkInDate, placeSlug, roomNumber); err != nil {
+		return err
+	}
+	if period != "" {
+		newAmount, _, _, _ := CalculateProrate(monthlyPrice, dueDay, checkInDate, period)
+		_, _ = s.DB.Exec(`
+			UPDATE invoices
+			SET amount_idr = ?, due_date = ?, qris_string = NULL, qris_expires_at = NULL
+			WHERE place_slug = ? AND room_number = ? AND billing_period = ? AND status = 'UNPAID'
+		`, newAmount, fmt.Sprintf("%s-%02d", period, dueDay), placeSlug, roomNumber, period)
+	}
+	return nil
 }
 
 func (s *Store) VacateRoom(placeSlug, roomNumber, period string) error {
@@ -708,7 +794,7 @@ func (s *Store) VacateRoom(placeSlug, roomNumber, period string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.Exec(`UPDATE rooms SET is_occupied = 0, tenant_name = '' WHERE place_slug = ? AND room_number = ?`, placeSlug, roomNumber); err != nil {
+	if _, err := tx.Exec(`UPDATE rooms SET is_occupied = 0, tenant_name = '', check_in_date = '' WHERE place_slug = ? AND room_number = ?`, placeSlug, roomNumber); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`
@@ -833,7 +919,8 @@ func (s *Store) GetOrCreateInvoice(room *Room, now time.Time) (*Invoice, error) 
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	inv, err := ensureActiveInvoiceTx(tx, s.resolvePlace(room.PlaceSlug), room.RoomNumber, room.MonthlyPrice, room.DueDay, now)
+	invAmount, _, _, _ := CalculateProrate(room.MonthlyPrice, room.DueDay, room.CheckInDate, now.Format("2006-01"))
+	inv, err := ensureActiveInvoiceTx(tx, s.resolvePlace(room.PlaceSlug), room.RoomNumber, invAmount, room.DueDay, now)
 	if err != nil {
 		return nil, err
 	}
@@ -908,6 +995,9 @@ func (s *Store) MarkInvoicePaid(orderOrInvoiceID, gatewayRefID string, paidAt ti
 		WHERE invoice_id = ? AND status = 'UNPAID'
 	`, paidAt.UTC(), delta, gatewayRefID, invoiceID)
 	if err != nil {
+		return false, err
+	}
+	if err := recordInvoiceCashflowTx(tx, invoiceID, paidAt); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {

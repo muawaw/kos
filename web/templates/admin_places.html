@@ -2,7 +2,7 @@
 <header class="site-header">
   <div class="container header-inner">
     <div class="header-brand">
-      <h1>Dashboard Lokasi Kosan</h1>
+      <h1>Lokasi Kos</h1>
       <p class="helper header-meta">
         {{if .User}}
         <strong>{{.User.Username}}</strong>
@@ -179,6 +179,7 @@
     <a class="drawer__link" href="/atur/print-qr">Stiker QR Pintu</a>
     {{if .CanManageBanks}}
     <a class="drawer__link" href="/atur/bank">Rekening Bank Transfer</a>
+    <a class="drawer__link" href="/atur/keuangan">Rekap Keuangan &amp; Kas</a>
     <a class="drawer__link" href="/atur/notifikasi">Notifikasi WhatsApp</a>
     {{end}}
     {{if .CanManageUsers}}

@@ -99,6 +99,7 @@ func New(cfg Config) (*Server, error) {
 		"admin_verifikasi.html",
 		"admin_bank.html",
 		"admin_notifikasi.html",
+		"admin_cashflow.html",
 		"print_qr.html",
 	}
 	tmpls := make(map[string]*template.Template, len(pages))
@@ -1007,11 +1008,12 @@ func (s *Server) handleAdminAssign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		PlaceSlug  string `json:"place_slug"`
-		RoomNumber string `json:"room_number"`
-		TenantName string `json:"tenant_name"`
-		Phone      string `json:"phone"`
-		DueDay     int    `json:"due_day"`
+		PlaceSlug   string `json:"place_slug"`
+		RoomNumber  string `json:"room_number"`
+		TenantName  string `json:"tenant_name"`
+		Phone       string `json:"phone"`
+		DueDay      int    `json:"due_day"`
+		CheckInDate string `json:"check_in_date"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
@@ -1039,7 +1041,7 @@ func (s *Server) handleAdminAssign(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Gagal menyimpan hash nomor HP."})
 		return
 	}
-	if _, err := s.db.AssignRoom(placeSlug, req.RoomNumber, req.TenantName, req.DueDay, now); err != nil {
+	if _, err := s.db.AssignRoomWithCheckIn(placeSlug, req.RoomNumber, req.TenantName, req.DueDay, req.CheckInDate, now); err != nil {
 		_ = s.vault.VacateTenant(placeSlug, req.RoomNumber)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Gagal mengisi kamar."})
 		return
@@ -1058,11 +1060,12 @@ func (s *Server) handleAdminUpdateTenant(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var req struct {
-		PlaceSlug  string `json:"place_slug"`
-		RoomNumber string `json:"room_number"`
-		TenantName string `json:"tenant_name"`
-		DueDay     int    `json:"due_day"`
-		Phone      string `json:"phone"`
+		PlaceSlug   string `json:"place_slug"`
+		RoomNumber  string `json:"room_number"`
+		TenantName  string `json:"tenant_name"`
+		DueDay      int    `json:"due_day"`
+		CheckInDate string `json:"check_in_date"`
+		Phone       string `json:"phone"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Format data tidak valid."})
@@ -1087,7 +1090,7 @@ func (s *Server) handleAdminUpdateTenant(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
-	if err := s.db.UpdateTenant(placeSlug, req.RoomNumber, req.TenantName, req.DueDay); err != nil {
+	if err := s.db.UpdateTenantWithCheckIn(placeSlug, req.RoomNumber, req.TenantName, req.DueDay, req.CheckInDate, s.now().Format("2006-01")); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}

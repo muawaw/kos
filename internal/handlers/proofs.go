@@ -94,21 +94,36 @@ func (s *Server) handleBayarPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	defaultRoom := selectedRoom
-	defaultAmount := 0
+	var selectedInfo *db.RoomStatus
 	if preselected != nil && preselected.IsOccupied {
-		defaultAmount = preselected.MonthlyPrice
+		selectedInfo = preselected
 	} else if selectedRoom == "" && len(occupiedRooms) > 0 {
-		for _, rm := range occupiedRooms {
-			if rm.InvoiceStatus != "PAID" {
-				defaultRoom = rm.RoomNumber
-				defaultAmount = rm.MonthlyPrice
+		for i := range occupiedRooms {
+			if occupiedRooms[i].InvoiceStatus != "PAID" {
+				defaultRoom = occupiedRooms[i].RoomNumber
+				selectedInfo = &occupiedRooms[i]
 				break
 			}
 		}
-		if defaultRoom == "" {
+		if selectedInfo == nil {
 			defaultRoom = occupiedRooms[0].RoomNumber
-			defaultAmount = occupiedRooms[0].MonthlyPrice
+			selectedInfo = &occupiedRooms[0]
 		}
+	}
+	defaultAmount := 0
+	isProrated := false
+	prorateDays := 30
+	dailyRateIDR := 0
+	monthlyPrice := 0
+	if selectedInfo != nil {
+		defaultAmount = selectedInfo.ActiveAmountIDR
+		if defaultAmount <= 0 {
+			defaultAmount = selectedInfo.MonthlyPrice
+		}
+		isProrated = selectedInfo.IsProrated
+		prorateDays = selectedInfo.ProrateDays
+		dailyRateIDR = selectedInfo.DailyRateIDR
+		monthlyPrice = selectedInfo.MonthlyPrice
 	}
 
 	title := "Bayar " + place.Name + " · " + FormatPeriodLabel(now)
@@ -117,14 +132,18 @@ func (s *Server) handleBayarPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.render(w, http.StatusOK, "bayar.html", map[string]any{
-		"Title":         title,
-		"Place":         place,
-		"PlaceSlug":     place.Slug,
-		"SelectedRoom":  defaultRoom,
-		"RoomNumber":    selectedRoom,
-		"PeriodLabel":   FormatPeriodLabel(now),
-		"AmountIDR":     defaultAmount,
-		"OccupiedRooms": occupiedRooms,
+		"Title":                 title,
+		"Place":                 place,
+		"PlaceSlug":             place.Slug,
+		"SelectedRoom":          defaultRoom,
+		"RoomNumber":            selectedRoom,
+		"PeriodLabel":           FormatPeriodLabel(now),
+		"AmountIDR":             defaultAmount,
+		"IsProrated":            isProrated,
+		"ProrateDays":           prorateDays,
+		"DailyRateIDR":          dailyRateIDR,
+		"MonthlyPrice":          monthlyPrice,
+		"OccupiedRooms":         occupiedRooms,
 		"NotFound":              notFound,
 		"IsVacant":              isVacant,
 		"IsAlreadyPaid":         isAlreadyPaid,

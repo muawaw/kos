@@ -3,10 +3,7 @@
   <div class="container header-inner">
     <div class="header-left">
       <a class="btn btn--secondary btn--sm" href="/atur{{if .ActivePlace}}?place={{.ActivePlace}}{{end}}" aria-label="Kembali">&#8592; Kembali</a>
-      <div>
-        <h1>Verifikasi Pembayaran</h1>
-        <p class="helper" style="margin:2px 0 0;">Bukti transfer bank (OCR) dan foto pembayaran tunai.</p>
-      </div>
+      <h1>Verifikasi</h1>
     </div>
     <button type="button" class="btn btn--secondary" data-open-menu aria-expanded="false">&#9776; Menu</button>
   </div>
@@ -14,12 +11,28 @@
 
 <main class="container" {{if .ActivePlace}}data-active-place="{{.ActivePlace}}"{{end}}>
   {{if gt (len .Places) 1}}
-  <nav class="place-tabs" aria-label="Filter lokasi verifikasi" style="margin-top:8px;">
-    <a class="place-tab {{if eq .ActivePlace ""}}place-tab--active{{end}}" href="/atur/verifikasi">Semua Lokasi</a>
-    {{range .Places}}
-    <a class="place-tab {{if eq .Slug $.ActivePlace}}place-tab--active{{end}}" href="/atur/verifikasi?place={{.Slug}}">{{.Name}}</a>
-    {{end}}
-  </nav>
+  <div class="place-dd" data-place-dropdown style="margin-top:10px; margin-bottom:10px;">
+    <button type="button" class="btn btn--secondary place-dd__trigger" data-place-dd-trigger aria-haspopup="listbox" aria-expanded="false">
+      <span class="place-dd__label">Lokasi: {{if eq .ActivePlace ""}}Semua Lokasi{{else}}{{range .Places}}{{if eq .Slug $.ActivePlace}}{{.Name}}{{end}}{{end}}{{end}}</span>
+      <span aria-hidden="true">&#9662;</span>
+    </button>
+    <div class="place-dd__menu hidden" data-place-dd-menu role="listbox" aria-label="Filter lokasi verifikasi">
+      <input type="search" class="place-dd__search" data-place-dd-search placeholder="Cari lokasi..." autocomplete="off" aria-label="Cari lokasi">
+      <div class="place-dd__list" data-place-dd-list>
+        <a class="place-dd__item {{if eq .ActivePlace ""}}place-dd__item--active{{end}}" href="/atur/verifikasi" data-place-dd-item="semua lokasi" role="option" aria-selected="{{if eq .ActivePlace ""}}true{{else}}false{{end}}">
+          <span>Semua Lokasi</span>
+          {{if eq .ActivePlace ""}}<span aria-hidden="true">&#10003;</span>{{end}}
+        </a>
+        {{range .Places}}
+        <a class="place-dd__item {{if eq .Slug $.ActivePlace}}place-dd__item--active{{end}}" href="/atur/verifikasi?place={{.Slug}}" data-place-dd-item="{{.Name}} {{.Slug}}" role="option" aria-selected="{{if eq .Slug $.ActivePlace}}true{{else}}false{{end}}">
+          <span>{{.Name}}</span>
+          {{if eq .Slug $.ActivePlace}}<span aria-hidden="true">&#10003;</span>{{end}}
+        </a>
+        {{end}}
+        <p class="place-dd__empty hidden" data-place-dd-empty>Lokasi tidak ditemukan.</p>
+      </div>
+    </div>
+  </div>
   {{end}}
 
   <div id="verify-notice" class="alert hidden" role="status" aria-live="polite"></div>
@@ -158,6 +171,7 @@
     {{end}}
     {{if .IsSuperAdmin}}
     <a class="drawer__link" href="/atur/bank">Rekening Bank Transfer</a>
+    <a class="drawer__link" href="/atur/keuangan">Rekap Keuangan &amp; Kas</a>
     <a class="drawer__link" href="/atur/notifikasi">Notifikasi WhatsApp</a>
     <a class="drawer__link" href="/atur/users">Pengguna &amp; Role</a>
     {{end}}
