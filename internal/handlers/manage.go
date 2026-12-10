@@ -627,6 +627,19 @@ func (s *Server) handleAdminInvoiceStatus(w http.ResponseWriter, r *http.Request
 		return
 	}
 	period := s.now().Format("2006-01")
+	if strings.EqualFold(strings.TrimSpace(req.Status), "PAID") {
+		hasPending, err := s.db.HasPendingRoomProof(placeSlug, req.RoomNumber, period)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Gagal memeriksa bukti pembayaran yang menunggu."})
+			return
+		}
+		if hasPending {
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"error": "Masih ada bukti pembayaran yang menunggu verifikasi untuk kamar ini. Cek dan konfirmasi lewat menu Verifikasi Pembayaran dulu.",
+			})
+			return
+		}
+	}
 	if err := s.db.SetRoomInvoiceStatus(placeSlug, req.RoomNumber, period, req.Status); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return

@@ -349,13 +349,42 @@ func (s *Server) handleAdminVerifikasiPage(w http.ResponseWriter, r *http.Reques
 	if u.PlaceSlug != "" {
 		filterPlace = u.PlaceSlug
 	}
+	allMonths := r.URL.Query().Get("all_months") == "1"
+	filterMonth := strings.TrimSpace(r.URL.Query().Get("month"))
+	if allMonths {
+		filterMonth = ""
+	} else if filterMonth == "" {
+		filterMonth = s.now().Format("2006-01")
+	} else if _, parseErr := time.Parse("2006-01", filterMonth); parseErr != nil {
+		filterMonth = s.now().Format("2006-01")
+	}
+
+	const perPage = 10
+	page, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("page")))
+	if page < 1 {
+		page = 1
+	}
+
 	allPlaces, _ := s.db.ListPlaces()
 	places := filterAccessiblePlaces(u, allPlaces)
-	proofs, err := s.db.ListPaymentProofs(filterPlace, 60)
+	proofs, total, err := s.db.ListPaymentProofsPage(filterPlace, filterMonth, perPage, (page-1)*perPage)
 	if err != nil {
 		http.Error(w, "Gagal memuat daftar verifikasi.", http.StatusInternalServerError)
 		return
 	}
+	totalPages := (total + perPage - 1) / perPage
+	if totalPages < 1 {
+		totalPages = 1
+	}
+	if page > totalPages {
+		page = totalPages
+		proofs, total, err = s.db.ListPaymentProofsPage(filterPlace, filterMonth, perPage, (page-1)*perPage)
+		if err != nil {
+			http.Error(w, "Gagal memuat daftar verifikasi.", http.StatusInternalServerError)
+			return
+		}
+	}
+
 	s.render(w, http.StatusOK, "admin_verifikasi.html", map[string]any{
 		"Title":           "Verifikasi Pembayaran",
 		"User":            u,
@@ -365,6 +394,15 @@ func (s *Server) handleAdminVerifikasiPage(w http.ResponseWriter, r *http.Reques
 		"CanManagePlaces": u.IsSuperAdmin() || u.HasPermission(db.PermPlaceManage),
 		"Places":          places,
 		"ActivePlace":     filterPlace,
+		"FilterMonth":     filterMonth,
+		"AllMonths":       allMonths,
+		"Page":            page,
+		"TotalPages":      totalPages,
+		"TotalProofs":     total,
+		"HasPrev":         page > 1,
+		"HasNext":         page < totalPages,
+		"PrevPage":        page - 1,
+		"NextPage":        page + 1,
 		"Proofs":          proofs,
 	})
 }

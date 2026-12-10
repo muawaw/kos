@@ -82,6 +82,7 @@ func main() {
 	stopDueReminder := startDueReminderScheduler(store, v, notifier, os.Getenv("APP_DOMAIN"))
 	defer stopDueReminder()
 
+	addr := envOr("APP_ADDR", ":8080")
 	srv, err := handlers.New(handlers.Config{
 		DB:       store,
 		Vault:    v,
@@ -95,6 +96,7 @@ func main() {
 		},
 		SessionKey:          hmacSecret,
 		Domain:              os.Getenv("APP_DOMAIN"),
+		ListenAddr:          addr,
 		SecureCookie:        strings.EqualFold(os.Getenv("APP_ENV"), "production"),
 		PaymentIsProduction: isProd,
 	})
@@ -102,7 +104,6 @@ func main() {
 		log.Fatalf("init handlers: %v", err)
 	}
 
-	addr := envOr("APP_ADDR", ":8080")
 	httpSrv := &http.Server{
 		Addr:              addr,
 		Handler:           srv.Routes(),

@@ -1,14 +1,14 @@
 # Session State
 
-- **Last updated**: 2026-12-10 15:24 WIB
+- **Last updated**: 2026-12-10 16:22 WIB
 - **Strictness profile**: moderate | **Auto-update**: true
 - **Context load**: unknown
-- **Current focus**: Implemented expiring HMAC-signed client-side PDF kwitansi (`GET /kwitansi/{invoice_id}`) with print-only watermark and inline invoice checker inside `/atur/verifikasi`.
+- **Current focus**: Completed expiring client-side PDF kwitansi (`GET /kwitansi/{invoice_id}` with dev LAN IP fallback), inline invoice checker, custom D-3/kwitansi tests, `Tandai Lunas` pending-proof guard, and `/atur/verifikasi` month filter + 10/page pagination.
 
 - **Active Files in Scope**:
-  - `internal/handlers/kwitansi.go`, `internal/handlers/kwitansi_test.go`, `web/templates/kwitansi.html`
-  - `internal/db/sqlite.go`, `internal/notify/fonnte.go`, `internal/handlers/routes.go`, `internal/handlers/handlers.go`
-  - `web/templates/admin_verifikasi.html`, `web/templates/layout.html`, `web/static/app.css`, `web/static/app.js`
+  - `internal/handlers/kwitansi.go`, `internal/handlers/kwitansi_test.go`, `internal/handlers/kwitansi_custom_test.go`, `internal/handlers/verifikasi_guard_test.go`, `internal/notify/d3_reminder_custom_test.go`
+  - `internal/db/sqlite.go`, `internal/db/proofs.go`, `internal/notify/fonnte.go`, `internal/handlers/routes.go`, `internal/handlers/handlers.go`, `internal/handlers/manage.go`, `internal/handlers/proofs.go`, `cmd/server/main.go`
+  - `web/templates/kwitansi.html`, `web/templates/admin_verifikasi.html`, `web/templates/admin_dashboard.html`, `web/templates/layout.html`, `web/static/app.css`, `web/static/app.js`
   - `internal/db/cashflow.go`, `internal/db/cashflow_test.go`, `internal/handlers/cashflow.go`, `web/templates/admin_cashflow.html`
 
 - `web/templates/index.html`, `internal/handlers/manage.go`
@@ -37,6 +37,7 @@
 - **Searchable Location Picker on Print QR**: Replaced location pill bar in `web/templates/print_qr.html` with a mobile-friendly searchable dropdown (`#qr-place-search` + `#qr-place-select`).
 - **Mobile-First PWA Header & Dropdown Polish**: Shortened all `<header>` `<h1>` titles to 1–2 words and removed verbose header subtitles across all templates (`admin_bank.html`, `admin_cashflow.html`, `admin_login.html`, `admin_notifikasi.html`, `admin_places.html`, `admin_users.html`, `admin_verifikasi.html`, `print_qr.html`, `index.html`); moved single-button searchable location dropdown (`[data-place-dropdown]`) into `<main>` on `print_qr.html` and `admin_verifikasi.html`; fixed `dialog-cashflow` close binding and added clickable 3-card cashflow summary dashboard (`Kas Masuk`, `Kas Keluar`, `Saldo`). Pushed to `origin/main` (`6b50c71`, `c52f70c`).
 - **Expiring Client-Side PDF Kwitansi & Inline Invoice Checker**: Added stateless 7-day HMAC-SHA256 signed `GET /kwitansi/{invoice_id}` (dispatched pre-mux in `routes.go` to avoid Go 1.22 wildcard conflict with `GET /{place}/bayar`), appended signed kwitansi link to Fonnte `LUNAS` receipt message when `DOMAIN` is configured, derived `Metode Bayar` from approved `payment_proofs` / `gateway_ref_id` without schema changes, added `web/templates/kwitansi.html` with `window.print()`, `.no-print` controls, and print-only diagonal `.print-watermark`, and added inline `Cek Nomor Invoice` card + `GET /api/atur/invoice-check` (place-scoped, strict 2-state `{match}` response) on `/atur/verifikasi`.
+- **Manual Paid Guard, Dev LAN Kwitansi URL, Notification Reset & Verifikasi Month/Pagination**: Fixed `SetRoomInvoiceStatus` to clear `paid_receipt`/`admin_paid` from `notification_logs` on `UNPAID` revert; fixed `GetPaidReceipt` so `gateway_ref_id = 'manual'` shows `Konfirmasi Admin`; added dev-mode LAN IPv4 fallback (`http://<LAN_IP>:<port>/kwitansi/...`) in `kwitansiBaseURL` when `APP_DOMAIN` is a placeholder/loopback; blocked `POST /api/atur/invoice/status` (`PAID`) with `409 Conflict` when a pending proof exists (`HasPendingRoomProof`) and replaced `Tandai Lunas` with `Cek Verifikasi (N)` in `admin_dashboard.html`; added SQL `LIMIT`/`OFFSET` pagination (10/page) and WIB month filter (`<input type="month">` + `Semua Bulan`) to `/atur/verifikasi`; added custom D-3 reminder and kwitansi tests.
 - **Verification**: `go test -count=1 ./...` passes across all 7 packages (`db`, `gateway`, `handlers`, `notify`, `ocr`, `storage`, `vault`) and `go build ./...` passes.
 
 ## Architecture Notes & Guardrails

@@ -55,8 +55,9 @@ type Server struct {
 	media        *storage.MediaStore
 	notifier     *notify.FonnteClient
 	bank         BankInfo
-	sessionKey   []byte
+	sessionKey          []byte
 	domain              string
+	listenAddr          string
 	secureCookie        bool
 	paymentIsProduction bool
 	templates           map[string]*template.Template
@@ -75,6 +76,7 @@ type Config struct {
 	Bank         BankInfo
 	SessionKey          string
 	Domain              string
+	ListenAddr          string
 	SecureCookie        bool
 	PaymentIsProduction bool
 }
@@ -121,8 +123,9 @@ func New(cfg Config) (*Server, error) {
 		media:        cfg.Media,
 		notifier:     cfg.Notifier,
 		bank:         cfg.Bank,
-		sessionKey:   []byte(cfg.SessionKey),
+		sessionKey:          []byte(cfg.SessionKey),
 		domain:              strings.TrimRight(cfg.Domain, "/"),
+		listenAddr:          strings.TrimSpace(cfg.ListenAddr),
 		secureCookie:        cfg.SecureCookie,
 		paymentIsProduction: cfg.PaymentIsProduction,
 		templates:           tmpls,

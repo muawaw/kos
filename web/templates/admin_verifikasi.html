@@ -19,12 +19,12 @@
     <div class="place-dd__menu hidden" data-place-dd-menu role="listbox" aria-label="Filter lokasi verifikasi">
       <input type="search" class="place-dd__search" data-place-dd-search placeholder="Cari lokasi..." autocomplete="off" aria-label="Cari lokasi">
       <div class="place-dd__list" data-place-dd-list>
-        <a class="place-dd__item {{if eq .ActivePlace ""}}place-dd__item--active{{end}}" href="/atur/verifikasi" data-place-dd-item="semua lokasi" role="option" aria-selected="{{if eq .ActivePlace ""}}true{{else}}false{{end}}">
+        <a class="place-dd__item {{if eq .ActivePlace ""}}place-dd__item--active{{end}}" href="/atur/verifikasi{{if .AllMonths}}?all_months=1{{else if .FilterMonth}}?month={{.FilterMonth}}{{end}}" data-place-dd-item="semua lokasi" role="option" aria-selected="{{if eq .ActivePlace ""}}true{{else}}false{{end}}">
           <span>Semua Lokasi</span>
           {{if eq .ActivePlace ""}}<span aria-hidden="true">&#10003;</span>{{end}}
         </a>
         {{range .Places}}
-        <a class="place-dd__item {{if eq .Slug $.ActivePlace}}place-dd__item--active{{end}}" href="/atur/verifikasi?place={{.Slug}}" data-place-dd-item="{{.Name}} {{.Slug}}" role="option" aria-selected="{{if eq .Slug $.ActivePlace}}true{{else}}false{{end}}">
+        <a class="place-dd__item {{if eq .Slug $.ActivePlace}}place-dd__item--active{{end}}" href="/atur/verifikasi?place={{.Slug}}{{if $.AllMonths}}&all_months=1{{else if $.FilterMonth}}&month={{$.FilterMonth}}{{end}}" data-place-dd-item="{{.Name}} {{.Slug}}" role="option" aria-selected="{{if eq .Slug $.ActivePlace}}true{{else}}false{{end}}">
           <span>{{.Name}}</span>
           {{if eq .Slug $.ActivePlace}}<span aria-hidden="true">&#10003;</span>{{end}}
         </a>
@@ -34,6 +34,20 @@
     </div>
   </div>
   {{end}}
+
+  <form method="GET" action="/atur/verifikasi" class="toolbar verify-filter-bar">
+    {{if .ActivePlace}}<input type="hidden" name="place" value="{{.ActivePlace}}">{{end}}
+    <div class="field verify-filter-field">
+      <label for="verify-filter-month">Bulan</label>
+      <input id="verify-filter-month" name="month" type="month" value="{{.FilterMonth}}">
+    </div>
+    <button type="submit" class="btn btn--secondary">Filter</button>
+    {{if .FilterMonth}}
+    <a class="btn btn--secondary" href="/atur/verifikasi?{{if .ActivePlace}}place={{.ActivePlace}}&{{end}}all_months=1">Semua Bulan</a>
+    {{else}}
+    <a class="btn btn--secondary" href="/atur/verifikasi{{if .ActivePlace}}?place={{.ActivePlace}}{{end}}">Bulan Ini</a>
+    {{end}}
+  </form>
 
   <section class="card invoice-check-card" aria-labelledby="invoice-check-label">
     <form id="form-invoice-check" class="invoice-check-form">
@@ -50,7 +64,7 @@
 
   {{if eq (len .Proofs) 0}}
   <div class="empty-state" role="status">
-    <p>Belum ada bukti transfer atau pembayaran tunai yang masuk.</p>
+    <p>{{if .FilterMonth}}Belum ada bukti pembayaran di bulan {{.FilterMonth}}. Pilih "Semua Bulan" untuk melihat riwayat lain.{{else}}Belum ada bukti transfer atau pembayaran tunai yang masuk.{{end}}</p>
   </div>
   {{else}}
   <section class="proof-list" aria-label="Daftar bukti pembayaran">
@@ -122,6 +136,20 @@
     </article>
     {{end}}
   </section>
+
+  {{if gt .TotalPages 1}}
+  <nav class="pagination" aria-label="Navigasi halaman verifikasi">
+    <span class="pagination__info num">Halaman {{.Page}} dari {{.TotalPages}} ({{.TotalProofs}} bukti)</span>
+    <div class="pagination__actions">
+      {{if .HasPrev}}
+      <a class="btn btn--secondary btn--sm" href="/atur/verifikasi?{{if .ActivePlace}}place={{.ActivePlace}}&{{end}}{{if .AllMonths}}all_months=1&{{else if .FilterMonth}}month={{.FilterMonth}}&{{end}}page={{.PrevPage}}">&#8592; Sebelumnya</a>
+      {{end}}
+      {{if .HasNext}}
+      <a class="btn btn--secondary btn--sm" href="/atur/verifikasi?{{if .ActivePlace}}place={{.ActivePlace}}&{{end}}{{if .AllMonths}}all_months=1&{{else if .FilterMonth}}month={{.FilterMonth}}&{{end}}page={{.NextPage}}">Berikutnya &#8594;</a>
+      {{end}}
+    </div>
+  </nav>
+  {{end}}
   {{end}}
 </main>
 

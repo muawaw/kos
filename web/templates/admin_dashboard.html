@@ -109,6 +109,10 @@
             <button type="button" class="btn btn--secondary" data-toggle-invoice-status="UNPAID" data-room="{{.RoomNumber}}" data-place="{{$.Place.Slug}}">
               Tandai Belum Bayar
             </button>
+            {{else if gt .PendingProofCount 0}}
+            <a class="btn btn--secondary" href="/atur/verifikasi?place={{$.Place.Slug}}">
+              Cek Verifikasi ({{.PendingProofCount}})
+            </a>
             {{else}}
             <button type="button" class="btn btn--primary" data-toggle-invoice-status="PAID" data-room="{{.RoomNumber}}" data-place="{{$.Place.Slug}}">
               Tandai Lunas

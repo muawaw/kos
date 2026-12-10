@@ -907,6 +907,13 @@ func (s *Store) SetRoomInvoiceStatus(placeSlug, roomNumber, period, status strin
 		`, invoiceID); err != nil {
 			return err
 		}
+		// Clear paid notification locks so re-marking PAID can send receipts again.
+		if _, err := tx.Exec(`
+			DELETE FROM notification_logs
+			WHERE invoice_id = ? AND kind IN (?, ?)
+		`, invoiceID, NotifKindPaidReceipt, NotifKindAdminPaid); err != nil {
+			return err
+		}
 	}
 
 	return tx.Commit()
@@ -1295,12 +1302,14 @@ func (s *Store) GetPaidReceipt(invoiceID string) (*PaidReceipt, error) {
 	} else {
 		rec.PaidAt = createdAt
 	}
+	ref := strings.TrimSpace(gatewayRefID)
+	isManualRef := ref == "" || strings.EqualFold(ref, "manual") || strings.HasPrefix(strings.ToUpper(ref), "MANUAL-")
 	switch {
 	case proofMethod.Valid && proofMethod.String == "bank_transfer":
 		rec.PaymentMethod = "Transfer Bank"
 	case proofMethod.Valid && proofMethod.String == "cash":
 		rec.PaymentMethod = "Tunai / Cash"
-	case strings.TrimSpace(gatewayRefID) != "":
+	case !isManualRef:
 		rec.PaymentMethod = "QRIS"
 	default:
 		rec.PaymentMethod = "Konfirmasi Admin"

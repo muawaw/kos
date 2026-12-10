@@ -145,52 +145,82 @@ func (s *Store) CountPendingProofs(placeSlug string) (int, error) {
 	return n, err
 }
 
-func (s *Store) ListPaymentProofs(placeSlug string, limit int) ([]PaymentProof, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-	var (
-		rows *sql.Rows
-		err  error
-	)
-	if placeSlug != "" {
-		rows, err = s.DB.Query(`
-			SELECT p.id, p.invoice_id, p.place_slug, COALESCE(pl.name, p.place_slug),
-			       p.room_number, COALESCE(r.tenant_name, ''), COALESCE(i.amount_idr, 0),
-			       p.method, p.file_path, p.status, p.ocr_note, p.reviewed_by, p.reviewed_at,
-			       p.created_at, p.expires_at, p.deleted_at
-			FROM payment_proofs p
-			LEFT JOIN places pl ON pl.slug = p.place_slug
-			LEFT JOIN rooms r ON r.place_slug = p.place_slug AND r.room_number = p.room_number
-			LEFT JOIN invoices i ON i.invoice_id = p.invoice_id
-			WHERE p.place_slug = ?
-			ORDER BY CASE p.status
-				WHEN 'PENDING_MANUAL' THEN 0
-				WHEN 'PENDING_OCR' THEN 1
-				ELSE 2
-			END, p.created_at DESC
-			LIMIT ?
-		`, placeSlug, limit)
-	} else {
-		rows, err = s.DB.Query(`
-			SELECT p.id, p.invoice_id, p.place_slug, COALESCE(pl.name, p.place_slug),
-			       p.room_number, COALESCE(r.tenant_name, ''), COALESCE(i.amount_idr, 0),
-			       p.method, p.file_path, p.status, p.ocr_note, p.reviewed_by, p.reviewed_at,
-			       p.created_at, p.expires_at, p.deleted_at
-			FROM payment_proofs p
-			LEFT JOIN places pl ON pl.slug = p.place_slug
-			LEFT JOIN rooms r ON r.place_slug = p.place_slug AND r.room_number = p.room_number
-			LEFT JOIN invoices i ON i.invoice_id = p.invoice_id
-			ORDER BY CASE p.status
-				WHEN 'PENDING_MANUAL' THEN 0
-				WHEN 'PENDING_OCR' THEN 1
-				ELSE 2
-			END, p.created_at DESC
-			LIMIT ?
-		`, limit)
+// HasPendingRoomProof returns true if the room's invoice for the billing period has a proof awaiting review.
+func (s *Store) HasPendingRoomProof(placeSlug, roomNumber, period string) (bool, error) {
+	placeSlug = s.resolvePlace(placeSlug)
+	roomNumber = strings.TrimSpace(roomNumber)
+	period = strings.TrimSpace(period)
+	var one int
+	err := s.DB.QueryRow(`
+		SELECT 1
+		FROM payment_proofs p
+		JOIN invoices i ON i.invoice_id = p.invoice_id
+		WHERE p.place_slug = ? AND p.room_number = ? AND i.billing_period = ?
+		  AND p.status IN ('PENDING_MANUAL', 'PENDING_OCR')
+		LIMIT 1
+	`, placeSlug, roomNumber, period).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
 	}
 	if err != nil {
-		return nil, err
+		return false, err
+	}
+	return one == 1, nil
+}
+
+func (s *Store) ListPaymentProofs(placeSlug string, limit int) ([]PaymentProof, error) {
+	proofs, _, err := s.ListPaymentProofsPage(placeSlug, "", limit, 0)
+	return proofs, err
+}
+
+func (s *Store) ListPaymentProofsPage(placeSlug, month string, limit, offset int) ([]PaymentProof, int, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
+	var conds []string
+	var args []any
+	if placeSlug != "" {
+		conds = append(conds, "p.place_slug = ?")
+		args = append(args, placeSlug)
+	}
+	if month != "" {
+		conds = append(conds, "strftime('%Y-%m', p.created_at, '+7 hours') = ?")
+		args = append(args, month)
+	}
+	whereClause := ""
+	if len(conds) > 0 {
+		whereClause = "WHERE " + strings.Join(conds, " AND ")
+	}
+
+	var total int
+	if err := s.DB.QueryRow("SELECT COUNT(*) FROM payment_proofs p "+whereClause, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	queryArgs := append(append([]any{}, args...), limit, offset)
+	rows, err := s.DB.Query(`
+		SELECT p.id, p.invoice_id, p.place_slug, COALESCE(pl.name, p.place_slug),
+		       p.room_number, COALESCE(r.tenant_name, ''), COALESCE(i.amount_idr, 0),
+		       p.method, p.file_path, p.status, p.ocr_note, p.reviewed_by, p.reviewed_at,
+		       p.created_at, p.expires_at, p.deleted_at
+		FROM payment_proofs p
+		LEFT JOIN places pl ON pl.slug = p.place_slug
+		LEFT JOIN rooms r ON r.place_slug = p.place_slug AND r.room_number = p.room_number
+		LEFT JOIN invoices i ON i.invoice_id = p.invoice_id
+		`+whereClause+`
+		ORDER BY CASE p.status
+			WHEN 'PENDING_MANUAL' THEN 0
+			WHEN 'PENDING_OCR' THEN 1
+			ELSE 2
+		END, p.created_at DESC
+		LIMIT ? OFFSET ?
+	`, queryArgs...)
+	if err != nil {
+		return nil, 0, err
 	}
 	defer rows.Close()
 
@@ -204,7 +234,7 @@ func (s *Store) ListPaymentProofs(placeSlug string, limit int) ([]PaymentProof, 
 			&p.Method, &p.FilePath, &p.Status, &p.OCRNote, &p.ReviewedBy, &reviewedAt,
 			&p.CreatedAt, &p.ExpiresAt, &deletedAt,
 		); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if reviewedAt.Valid {
 			t := reviewedAt.Time
@@ -216,7 +246,7 @@ func (s *Store) ListPaymentProofs(placeSlug string, limit int) ([]PaymentProof, 
 		}
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 
 func (s *Store) UpdateProofOCRResult(id int64, status, note string) error {

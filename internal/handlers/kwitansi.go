@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -39,18 +40,52 @@ func (s *Server) verifyKwitansiSig(invoiceID string, exp int64, sigHex string) b
 	return hmac.Equal(got, expected)
 }
 
-func (s *Server) buildKwitansiURL(invoiceID string) string {
+func isDevPlaceholderDomain(raw string) bool {
+	d := strings.TrimSpace(raw)
+	if d == "" {
+		return true
+	}
+	if !strings.Contains(d, "://") {
+		d = "http://" + d
+	}
+	u, err := url.Parse(d)
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "" || h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "example.com" || strings.HasSuffix(h, ".example.com")
+}
+
+func (s *Server) kwitansiBaseURL() string {
 	d := strings.TrimRight(strings.TrimSpace(s.domain), "/")
-	id := strings.TrimSpace(invoiceID)
-	if d == "" || id == "" {
+	// In dev mode, replace placeholder/loopback domain with the machine's LAN IP so phones on the same Wi-Fi can open it.
+	if !s.secureCookie && s.listenAddr != "" && isDevPlaceholderDomain(d) {
+		if lanIP := detectLANIPv4(); lanIP != "" {
+			_, port, err := net.SplitHostPort(s.listenAddr)
+			if err != nil || port == "" {
+				port = "8080"
+			}
+			return "http://" + net.JoinHostPort(lanIP, port)
+		}
+	}
+	if d == "" {
 		return ""
 	}
 	if !strings.HasPrefix(d, "http://") && !strings.HasPrefix(d, "https://") {
 		d = "https://" + d
 	}
+	return d
+}
+
+func (s *Server) buildKwitansiURL(invoiceID string) string {
+	base := s.kwitansiBaseURL()
+	id := strings.TrimSpace(invoiceID)
+	if base == "" || id == "" {
+		return ""
+	}
 	exp := s.now().Add(kwitansiTTL).Unix()
 	sig := s.signKwitansi(id, exp)
-	return fmt.Sprintf("%s/kwitansi/%s?exp=%d&sig=%s", d, url.PathEscape(id), exp, sig)
+	return fmt.Sprintf("%s/kwitansi/%s?exp=%d&sig=%s", base, url.PathEscape(id), exp, sig)
 }
 
 func formatPeriodIndo(period string) string {

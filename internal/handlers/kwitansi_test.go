@@ -147,6 +147,40 @@ func TestKwitansiSignedRouteAndMethods(t *testing.T) {
 	if !strings.Contains(msg, signedURL) {
 		t.Fatalf("paid receipt message missing kwitansi URL: %s", msg)
 	}
+
+	// Manual PAID toggle (gateway_ref_id='manual') shows Konfirmasi Admin, and UNPAID clears notification_logs.
+	if err := store.SetRoomInvoiceStatus("tempat-1", "102", "2026-12", "PAID"); err != nil {
+		t.Fatalf("SetRoomInvoiceStatus PAID: %v", err)
+	}
+	recManual, err := store.GetPaidReceipt(invUnpaid.InvoiceID)
+	if err != nil || recManual == nil || recManual.PaymentMethod != "Konfirmasi Admin" {
+		t.Fatalf("manual receipt method = %+v, want Konfirmasi Admin", recManual)
+	}
+	if claimed, err := store.ClaimNotification(invUnpaid.InvoiceID, db.NotifKindPaidReceipt, baseNow); err != nil || !claimed {
+		t.Fatalf("first ClaimNotification = (%v, %v), want (true, nil)", claimed, err)
+	}
+	if err := store.SetRoomInvoiceStatus("tempat-1", "102", "2026-12", "UNPAID"); err != nil {
+		t.Fatalf("SetRoomInvoiceStatus UNPAID: %v", err)
+	}
+	if claimed, err := store.ClaimNotification(invUnpaid.InvoiceID, db.NotifKindPaidReceipt, baseNow); err != nil || !claimed {
+		t.Fatalf("ClaimNotification after UNPAID revert = (%v, %v), want (true, nil)", claimed, err)
+	}
+
+	// Dev mode placeholder domain detection.
+	for _, tc := range []struct {
+		domain string
+		want   bool
+	}{
+		{"", true},
+		{"kos.example.com", true},
+		{"http://localhost:8080", true},
+		{"http://192.168.1.10:8080", false},
+		{"kos.mydomain.id", false},
+	} {
+		if got := isDevPlaceholderDomain(tc.domain); got != tc.want {
+			t.Errorf("isDevPlaceholderDomain(%q) = %v, want %v", tc.domain, got, tc.want)
+		}
+	}
 }
 
 func TestAdminInvoiceCheckEndpoint(t *testing.T) {
