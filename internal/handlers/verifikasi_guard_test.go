@@ -118,3 +118,59 @@ func TestManualPaidBlockedWhenProofPendingAndVerifikasiPagination(t *testing.T) 
 		t.Fatalf("month=2026-11 expected 1 proof-card, status=%d count=%d", rec.Code, strings.Count(rec.Body.String(), `class="proof-card"`))
 	}
 }
+
+func TestQRISInactiveWhenGatewayUnconfigured(t *testing.T) {
+	dir := t.TempDir()
+	store, err := db.Open(filepath.Join(dir, "kosan.db"))
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	defer store.Close()
+
+	baseNow := time.Date(2026, 12, 10, 15, 0, 0, 0, wibZone)
+	if err := store.SeedRooms([]db.Room{
+		{PlaceSlug: "tempat-1", RoomNumber: "101", Floor: 1, MonthlyPrice: 1500000, DueDay: 5},
+	}); err != nil {
+		t.Fatalf("SeedRooms: %v", err)
+	}
+	_, _ = store.AssignRoom("tempat-1", "101", "A", 5, baseNow)
+
+	srv, err := New(Config{
+		DB:         store,
+		Vault:      vault.NewStore(dir, "qris-off-secret"),
+		Gateway:    nil,
+		SessionKey: "qris-off-secret",
+	})
+	if err != nil {
+		t.Fatalf("handlers.New: %v", err)
+	}
+	h := srv.Routes()
+
+	// /tempat-1/bayar/101 must disable QRIS, show unavailable message, and default to bank_transfer.
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/tempat-1/bayar/101", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET bayar = %d, want 200", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`method-card--disabled`,
+		`value="qris" disabled`,
+		`Belum Tersedia`,
+		`Pembayaran QRIS belum dapat digunakan saat ini.`,
+		`value="bank_transfer" checked`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("bayar page missing %q when gateway is nil", want)
+		}
+	}
+
+	// Direct POST to QRIS endpoint must return 503 Service Unavailable.
+	req := httptest.NewRequest(http.MethodPost, "/api/tempat-1/bayar/101/qris", bytes.NewBufferString(`{"phone":"08123456789"}`))
+	req.RemoteAddr = "198.51.100.20:12345"
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("POST qris with nil gateway = %d, want 503", rec.Code)
+	}
+}

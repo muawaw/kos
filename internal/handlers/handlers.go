@@ -327,6 +327,12 @@ func (s *Server) handleGenerateQRIS(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if s.gateway == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": "Pembayaran QRIS belum dapat digunakan saat ini. Silakan pilih Transfer Bank atau Tunai.",
+		})
+		return
+	}
 
 	placeSlug := strings.TrimSpace(r.PathValue("place"))
 	roomNum := strings.TrimSpace(r.PathValue("room"))

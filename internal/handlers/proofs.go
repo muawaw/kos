@@ -149,6 +149,7 @@ func (s *Server) handleBayarPage(w http.ResponseWriter, r *http.Request) {
 		"IsAlreadyPaid":         isAlreadyPaid,
 		"IsPendingVerification": isPendingVerification,
 		"RejectedNote":          rejectedNote,
+		"QRISEnabled":           s.gateway != nil,
 	})
 }
 

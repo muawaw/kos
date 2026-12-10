@@ -41,15 +41,17 @@ type Config struct {
 func New(cfg Config) (PaymentGateway, error) {
 	switch strings.ToLower(strings.TrimSpace(cfg.Provider)) {
 	case "midtrans", "":
-		if cfg.MidtransServerKey == "" {
+		key := strings.TrimSpace(cfg.MidtransServerKey)
+		if key == "" {
 			return nil, errors.New("MIDTRANS_SERVER_KEY is required when PAYMENT_PROVIDER=midtrans")
 		}
-		return NewMidtrans(cfg.MidtransServerKey, cfg.IsProduction), nil
+		return NewMidtrans(key, cfg.IsProduction), nil
 	case "xendit":
-		if cfg.XenditSecretKey == "" {
+		key := strings.TrimSpace(cfg.XenditSecretKey)
+		if key == "" {
 			return nil, errors.New("XENDIT_SECRET_KEY is required when PAYMENT_PROVIDER=xendit")
 		}
-		return NewXendit(cfg.XenditSecretKey, cfg.XenditWebhookToken, cfg.WebhookCallbackURL), nil
+		return NewXendit(key, strings.TrimSpace(cfg.XenditWebhookToken), cfg.WebhookCallbackURL), nil
 	default:
 		return nil, errors.New("PAYMENT_PROVIDER must be 'midtrans' or 'xendit'")
 	}

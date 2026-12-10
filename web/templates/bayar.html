@@ -46,7 +46,7 @@
   <section id="state-verify" class="panel">
     {{if .RejectedNote}}
     <div class="alert alert--error" role="alert" style="margin-bottom:12px;">
-      Bukti pembayaran sebelumnya ditolak: {{.RejectedNote}}. Silakan bayar ulang atau gunakan QRIS agar langsung terverifikasi.
+      Bukti pembayaran sebelumnya ditolak: {{.RejectedNote}}. {{if .QRISEnabled}}Silakan bayar ulang atau gunakan QRIS agar langsung terverifikasi.{{else}}Silakan bayar ulang melalui Transfer Bank atau Tunai.{{end}}
     </div>
     {{end}}
     <div class="price-box">
@@ -106,20 +106,28 @@
         <fieldset class="method-fieldset">
           <legend>Pilih Metode Pembayaran</legend>
           <div class="method-stack">
-            <label class="method-card">
-              <input type="radio" name="pay_method" value="qris" checked>
+            <label class="method-card{{if not .QRISEnabled}} method-card--disabled{{end}}"{{if not .QRISEnabled}} aria-disabled="true"{{end}}>
+              <input type="radio" name="pay_method" value="qris"{{if .QRISEnabled}} checked{{else}} disabled{{end}}>
               <span class="method-card__radio" aria-hidden="true"></span>
               <span class="method-card__body">
                 <span class="method-card__top">
                   <span class="method-card__title">QRIS</span>
+                  {{if .QRISEnabled}}
                   <span class="method-tag method-tag--auto">Otomatis Lunas</span>
+                  {{else}}
+                  <span class="method-tag">Belum Tersedia</span>
+                  {{end}}
                 </span>
+                {{if .QRISEnabled}}
                 <span class="method-card__desc">QR otomatis sesuai harga kamar (+ biaya admin QRIS Rp 4.000), langsung terverifikasi tanpa kirim bukti.</span>
+                {{else}}
+                <span class="method-card__desc">Pembayaran QRIS belum dapat digunakan saat ini. Silakan pilih Transfer Bank atau Tunai.</span>
+                {{end}}
               </span>
             </label>
 
             <label class="method-card">
-              <input type="radio" name="pay_method" value="bank_transfer">
+              <input type="radio" name="pay_method" value="bank_transfer"{{if not .QRISEnabled}} checked{{end}}>
               <span class="method-card__radio" aria-hidden="true"></span>
               <span class="method-card__body">
                 <span class="method-card__top">
