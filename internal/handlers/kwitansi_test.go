@@ -76,9 +76,10 @@ func TestKwitansiSignedRouteAndMethods(t *testing.T) {
 		t.Fatalf("GET valid kwitansi = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
+	wantWM := "LUNAS &#183; " + srv.kwitansiWatermarkCode(invPaid.InvoiceID, baseNow)
 	for _, want := range []string{
 		"Kwitansi Pembayaran",
-		"LUNAS - " + invPaid.InvoiceID,
+		wantWM,
 		"Kamar 101",
 		"Desember 2026",
 		"Rp 1.500.000",
@@ -89,6 +90,9 @@ func TestKwitansiSignedRouteAndMethods(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("kwitansi body missing %q", want)
 		}
+	}
+	if strings.Contains(body, "LUNAS - "+invPaid.InvoiceID) {
+		t.Error("watermark must not expose raw invoice ID")
 	}
 	if strings.Contains(body, "Budi Rahasia") {
 		t.Error("kwitansi body leaked tenant name PII")

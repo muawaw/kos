@@ -56,9 +56,10 @@ func isDevPlaceholderDomain(raw string) bool {
 	return h == "" || h == "localhost" || h == "127.0.0.1" || h == "::1" || h == "example.com" || strings.HasSuffix(h, ".example.com")
 }
 
-func (s *Server) kwitansiBaseURL() string {
+// PublicBaseURL returns the externally reachable base URL for outbound links.
+// In dev mode, placeholder/loopback domains resolve to the machine's LAN IPv4 so phones on the same Wi-Fi can open them.
+func (s *Server) PublicBaseURL() string {
 	d := strings.TrimRight(strings.TrimSpace(s.domain), "/")
-	// In dev mode, replace placeholder/loopback domain with the machine's LAN IP so phones on the same Wi-Fi can open it.
 	if !s.secureCookie && s.listenAddr != "" && isDevPlaceholderDomain(d) {
 		if lanIP := detectLANIPv4(); lanIP != "" {
 			_, port, err := net.SplitHostPort(s.listenAddr)
@@ -77,8 +78,16 @@ func (s *Server) kwitansiBaseURL() string {
 	return d
 }
 
+// kwitansiWatermarkCode returns a deterministic, zero-PII 8-hex HMAC tag ("XXXX-XXXX") bound to the paid receipt.
+func (s *Server) kwitansiWatermarkCode(invoiceID string, paidAt time.Time) string {
+	mac := hmac.New(sha256.New, s.sessionKey)
+	mac.Write([]byte("kwitansi-wm:" + invoiceID + ":" + strconv.FormatInt(paidAt.UTC().Unix(), 10)))
+	sum := strings.ToUpper(hex.EncodeToString(mac.Sum(nil)))
+	return sum[:4] + "-" + sum[4:8]
+}
+
 func (s *Server) buildKwitansiURL(invoiceID string) string {
-	base := s.kwitansiBaseURL()
+	base := s.PublicBaseURL()
 	id := strings.TrimSpace(invoiceID)
 	if base == "" || id == "" {
 		return ""
@@ -129,10 +138,11 @@ func (s *Server) handleKwitansiPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.render(w, http.StatusOK, "kwitansi.html", map[string]any{
-		"Title":       "Kwitansi " + receipt.InvoiceID,
-		"Invalid":     false,
-		"Receipt":     receipt,
-		"PeriodLabel": formatPeriodIndo(receipt.BillingPeriod),
+		"Title":         "Kwitansi " + receipt.InvoiceID,
+		"Invalid":       false,
+		"Receipt":       receipt,
+		"PeriodLabel":   formatPeriodIndo(receipt.BillingPeriod),
+		"WatermarkCode": s.kwitansiWatermarkCode(receipt.InvoiceID, receipt.PaidAt),
 	})
 }
 

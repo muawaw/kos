@@ -79,8 +79,6 @@ func main() {
 	defer stopCleanup()
 
 	notifier := notify.NewFonnteClient(os.Getenv("FONNTE_TOKEN"))
-	stopDueReminder := startDueReminderScheduler(store, v, notifier, os.Getenv("APP_DOMAIN"))
-	defer stopDueReminder()
 
 	addr := envOr("APP_ADDR", ":8080")
 	srv, err := handlers.New(handlers.Config{
@@ -103,6 +101,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("init handlers: %v", err)
 	}
+
+	stopDueReminder := startDueReminderScheduler(store, v, notifier, srv.PublicBaseURL())
+	defer stopDueReminder()
 
 	httpSrv := &http.Server{
 		Addr:              addr,

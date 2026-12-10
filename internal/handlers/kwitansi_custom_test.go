@@ -115,8 +115,9 @@ func TestCustomKwitansiAndInvoiceCheck(t *testing.T) {
 		t.Fatalf("GET kwitansi = %d, want 200", rec.Code)
 	}
 	html := rec.Body.String()
+	wantWM := "LUNAS &#183; " + srv.kwitansiWatermarkCode(inv.InvoiceID, baseNow)
 	for _, want := range []string{
-		"LUNAS - " + inv.InvoiceID,
+		wantWM,
 		"Kamar 101",
 		"Desember 2026",
 		"Rp 1.500.000",

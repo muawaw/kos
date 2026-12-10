@@ -613,14 +613,11 @@ func (s *Server) sendToActiveAdmins(msg string) int {
 }
 
 func (s *Server) buildVerifyURL(placeSlug string) string {
-	d := strings.TrimRight(strings.TrimSpace(s.domain), "/")
-	if d == "" {
+	base := s.PublicBaseURL()
+	if base == "" {
 		return ""
 	}
-	if !strings.HasPrefix(d, "http://") && !strings.HasPrefix(d, "https://") {
-		d = "https://" + d
-	}
-	return fmt.Sprintf("%s/atur/verifikasi?place=%s", d, placeSlug)
+	return fmt.Sprintf("%s/atur/verifikasi?place=%s", base, placeSlug)
 }
 
 func (s *Server) handleAdminPage(w http.ResponseWriter, r *http.Request) {

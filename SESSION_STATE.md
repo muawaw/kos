@@ -1,9 +1,9 @@
 # Session State
 
-- **Last updated**: 2026-12-10 16:22 WIB
+- **Last updated**: 2026-12-10 16:44 WIB
 - **Strictness profile**: moderate | **Auto-update**: true
 - **Context load**: unknown
-- **Current focus**: Completed expiring client-side PDF kwitansi (`GET /kwitansi/{invoice_id}` with dev LAN IP fallback), inline invoice checker, custom D-3/kwitansi tests, `Tandai Lunas` pending-proof guard, and `/atur/verifikasi` month filter + 10/page pagination.
+- **Current focus**: Unified `PublicBaseURL()` LAN IP dev fallback across all outbound WhatsApp links (kwitansi, verify, rejected re-upload, D-3 reminder), switched kwitansi print watermark to zero-PII 8-hex HMAC code (`LUNAS · XXXX-XXXX`), and confirmed no admin fee is parsed by OCR so omitted from kwitansi PDF.
 
 - **Active Files in Scope**:
   - `internal/handlers/kwitansi.go`, `internal/handlers/kwitansi_test.go`, `internal/handlers/kwitansi_custom_test.go`, `internal/handlers/verifikasi_guard_test.go`, `internal/notify/d3_reminder_custom_test.go`

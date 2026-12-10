@@ -548,7 +548,7 @@ func (s *Server) notifyPaymentRejectedWithDelay(proof *db.PaymentProof, reason s
 		placeName = proof.PlaceSlug
 	}
 	if phone, err := s.vault.GetTenantPhone(proof.PlaceSlug, proof.RoomNumber); err == nil && phone != "" {
-		payURL := notify.BuildPayURL(s.domain, proof.PlaceSlug, proof.RoomNumber)
+		payURL := notify.BuildPayURL(s.PublicBaseURL(), proof.PlaceSlug, proof.RoomNumber)
 		msg := notify.FormatPaymentRejectedMessage(placeName, proof.RoomNumber, period, proof.AmountIDR, methodLabel, reason, payURL)
 		s.notifier.SendAsyncDelayed(phone, msg, delay, nil)
 	}
