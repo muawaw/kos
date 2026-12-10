@@ -1,9 +1,9 @@
 # Session State
 
-- **Last updated**: 2026-12-10 16:56 WIB
+- **Last updated**: 2026-12-10 17:18 WIB
 - **Strictness profile**: moderate | **Auto-update**: true
 - **Context load**: unknown
-- **Current focus**: Disabled QRIS UI/API when payment gateway keys are empty (greyed-out option with "Belum Tersedia" message, defaults to Transfer Bank, `503` on QRIS API) and cleared payment gateway key placeholders in `.env.example`.
+- **Current focus**: Ready to push (`origin/main..HEAD` audited); updated bilingual `README.md` with new routes/behaviors, fixed `OCR-BANK` method fallback in `GetPaidReceipt`, and removed duplicate `kwitansi_custom_test.go`.
 
 - **Active Files in Scope**:
   - `internal/handlers/kwitansi.go`, `internal/handlers/kwitansi_test.go`, `internal/handlers/kwitansi_custom_test.go`, `internal/handlers/verifikasi_guard_test.go`, `internal/notify/d3_reminder_custom_test.go`

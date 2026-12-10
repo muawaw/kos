@@ -32,9 +32,10 @@ Frontend sengaja dibuat sederhana memakai template HTML Go, CSS biasa, dan Vanil
 
 ### Payment gateway dan notifikasi WhatsApp
 
-- Midtrans QRIS (`internal/gateway/midtrans.go`): sudah dites dan siap pakai. Tinggal isi `MIDTRANS_SERVER_KEY` dan atur URL webhook di dashboard Midtrans.
+- Midtrans QRIS (`internal/gateway/midtrans.go`): sudah dites dan siap pakai. Tinggal isi `MIDTRANS_SERVER_KEY` dan atur URL webhook di dashboard Midtrans. Kalau `MIDTRANS_SERVER_KEY` dan `XENDIT_SECRET_KEY` dikosongkan di `.env`, opsi QRIS otomatis nonaktif (abu-abu) di halaman bayar dan penghuni langsung diarahkan ke Transfer Bank atau Tunai.
 - Xendit QRIS (`internal/gateway/xendit.go`): baru berupa boilerplate placeholder dan belum dites. Silakan lanjutkan, tes sendiri, atau ganti dengan penyedia pembayaran lain kalau dibutuhkan.
-- Transfer bank dan tunai: sudah tersedia upload bukti bayar dengan pengecekan OCR Tesseract untuk transfer bank, serta verifikasi manual oleh admin untuk tunai atau kasus yang butuh dicek ulang.
+- Transfer bank dan tunai: sudah tersedia upload bukti bayar dengan pengecekan OCR Tesseract untuk transfer bank, serta verifikasi manual oleh admin untuk tunai atau kasus yang butuh dicek ulang. Tombol `Tandai Lunas` di Kelola Kamar otomatis dikunci kalau masih ada bukti bayar yang menunggu verifikasi supaya dicek dulu di `/atur/verifikasi`.
+- Kwitansi PDF sisi klien (`GET /kwitansi/{invoice_id}`): link bertanda tangan HMAC-SHA256 yang berlaku 7 hari otomatis dikirim lewat pesan WhatsApp `LUNAS` (tanpa PII, dengan watermark kriptografi `LUNAS · XXXX-XXXX` yang hanya muncul saat cetak/Simpan PDF). Di mode lokal (`APP_ENV=development`), `APP_DOMAIN` placeholder seperti `kos.example.com` otomatis diganti ke IP LAN komputer supaya bisa langsung dibuka dari HP di Wi-Fi yang sama.
 - Notifikasi WhatsApp lewat Fonnte (`internal/notify/fonnte.go`): sudah dites dan siap pakai. Tinggal isi `FONNTE_TOKEN` di `.env` dan daftarkan nomor pemilik/admin di `/atur/notifikasi` supaya langsung dapat pesan setiap ada pembayaran masuk, ditolak, atau menunggu verifikasi (plus pengingat H-3 otomatis ke penghuni). Kalau kamu pakai layanan WA lain, silakan ganti sendiri.
 
 ### Struktur proyek
@@ -52,7 +53,7 @@ Frontend sengaja dibuat sederhana memakai template HTML Go, CSS biasa, dan Vanil
 
 ```bash
 cp .env.example .env
-# Edit .env: isi APP_HMAC_SECRET, MIDTRANS_SERVER_KEY, dan FONNTE_TOKEN (opsional)
+# Edit .env: isi APP_HMAC_SECRET, serta opsional MIDTRANS_SERVER_KEY (kosongkan jika QRIS belum dipakai) dan FONNTE_TOKEN
 
 go build -o kosan ./cmd/server
 ./kosan --init-admin --admin-user owner --admin-pass "ganti-sandi-kuat"
@@ -62,12 +63,14 @@ go build -o kosan ./cmd/server
 Daftar halaman utama:
 - `http://localhost:8080/` (halaman login saat belum masuk; ringkasan status kamar setelah login)
 - `http://localhost:8080/atur` (dashboard admin, lokasi kos, kamar, dan penghuni)
-- `http://localhost:8080/atur/verifikasi` (verifikasi bukti pembayaran)
+- `http://localhost:8080/atur/verifikasi` (verifikasi bukti bayar dengan filter bulan, paginasi 10/halaman, dan cek nomor invoice)
+- `http://localhost:8080/atur/keuangan` (rekap kas masuk/keluar dan jurnal keuangan per lokasi/bulan)
 - `http://localhost:8080/atur/notifikasi` (daftar nomor WA pemilik/admin penerima notifikasi)
 - `http://localhost:8080/atur/bank` (daftar rekening bank transfer)
 - `http://localhost:8080/atur/users` (pengguna dan role bertingkat)
 - `http://localhost:8080/atur/print-qr` (cetak stiker QR untuk pintu kamar)
 - `http://localhost:8080/<place-slug>/bayar/<room>` (halaman pembayaran publik untuk penghuni)
+- `http://localhost:8080/kwitansi/<invoice-id>?exp=...&sig=...` (kwitansi PDF sisi klien bertanda tangan HMAC, berlaku 7 hari)
 
 ### Deploy dengan Docker
 
@@ -166,9 +169,10 @@ The frontend uses server-rendered Go HTML templates, plain CSS, and Vanilla JS (
 
 ### Payment gateways and WhatsApp notifications
 
-- Midtrans QRIS (`internal/gateway/midtrans.go`): tested and ready to use. Set `MIDTRANS_SERVER_KEY` and configure the webhook URL in Midtrans Dashboard.
+- Midtrans QRIS (`internal/gateway/midtrans.go`): tested and ready to use. Set `MIDTRANS_SERVER_KEY` and configure the webhook URL in Midtrans Dashboard. Leaving `MIDTRANS_SERVER_KEY` and `XENDIT_SECRET_KEY` empty disables QRIS cleanly (greyed out on `/bayar` and defaults to Bank Transfer or Cash).
 - Xendit QRIS (`internal/gateway/xendit.go`): boilerplate placeholder only and not tested yet. Feel free to test, finish, or swap in another provider.
-- Bank transfer and cash: includes proof upload with Tesseract OCR verification for bank transfers and manual admin review for cash or edge cases.
+- Bank transfer and cash: includes proof upload with Tesseract OCR verification for bank transfers and manual admin review for cash or edge cases. Manual `Tandai Lunas` in room management is blocked while a proof is still waiting for review in `/atur/verifikasi`.
+- Client-side PDF receipt (`GET /kwitansi/{invoice_id}`): 7-day HMAC-SHA256 signed link appended to the WhatsApp `LUNAS` receipt (zero PII, with a print-only cryptographic watermark `LUNAS · XXXX-XXXX`). In `APP_ENV=development`, placeholder domains like `kos.example.com` automatically resolve outbound WhatsApp links to your machine's LAN IPv4 so phones on the same Wi-Fi can open them.
 - WhatsApp notifications via Fonnte (`internal/notify/fonnte.go`): tested and ready to use. Set `FONNTE_TOKEN` in `.env` and add owner/admin numbers in `/atur/notifikasi` to receive alerts on paid, rejected, and pending transactions (plus automated D-3 tenant reminders). Feel free to replace Fonnte with another WhatsApp provider if you prefer.
 
 ### Project structure
@@ -186,7 +190,7 @@ The frontend uses server-rendered Go HTML templates, plain CSS, and Vanilla JS (
 
 ```bash
 cp .env.example .env
-# Edit .env: set APP_HMAC_SECRET, MIDTRANS_SERVER_KEY, and optional FONNTE_TOKEN
+# Edit .env: set APP_HMAC_SECRET, plus optional MIDTRANS_SERVER_KEY (leave empty to keep QRIS inactive) and FONNTE_TOKEN
 
 go build -o kosan ./cmd/server
 ./kosan --init-admin --admin-user owner --admin-pass "change-this-password"
@@ -196,12 +200,14 @@ go build -o kosan ./cmd/server
 Main routes:
 - `http://localhost:8080/` (login page when logged out; room status overview when logged in)
 - `http://localhost:8080/atur` (admin dashboard, places, rooms, and tenants)
-- `http://localhost:8080/atur/verifikasi` (payment proof verification)
+- `http://localhost:8080/atur/verifikasi` (payment proof verification with month filter, 10/page pagination, and inline invoice checker)
+- `http://localhost:8080/atur/keuangan` (cashflow summary and accounting journal by location/month)
 - `http://localhost:8080/atur/notifikasi` (owner/admin WhatsApp alert recipients)
 - `http://localhost:8080/atur/bank` (bank transfer accounts)
 - `http://localhost:8080/atur/users` (users and hierarchical RBAC roles)
 - `http://localhost:8080/atur/print-qr` (printable door QR stickers)
 - `http://localhost:8080/<place-slug>/bayar/<room>` (public tenant payment page)
+- `http://localhost:8080/kwitansi/<invoice-id>?exp=...&sig=...` (7-day HMAC-signed client-side PDF receipt)
 
 ### Docker deployment
 

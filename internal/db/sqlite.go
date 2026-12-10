@@ -1309,6 +1309,8 @@ func (s *Store) GetPaidReceipt(invoiceID string) (*PaidReceipt, error) {
 		rec.PaymentMethod = "Transfer Bank"
 	case proofMethod.Valid && proofMethod.String == "cash":
 		rec.PaymentMethod = "Tunai / Cash"
+	case strings.EqualFold(ref, "OCR-BANK"):
+		rec.PaymentMethod = "Transfer Bank"
 	case !isManualRef:
 		rec.PaymentMethod = "QRIS"
 	default:

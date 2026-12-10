@@ -146,6 +146,18 @@ func TestKwitansiSignedRouteAndMethods(t *testing.T) {
 		t.Fatalf("expected Transfer Bank method, status=%d", rec.Code)
 	}
 
+	// Deleted OCR-approved proof still falls back to Transfer Bank via gateway_ref_id='OCR-BANK'.
+	if _, err := store.DB.Exec(`UPDATE invoices SET gateway_ref_id = 'OCR-BANK' WHERE invoice_id = ?`, invPaid.InvoiceID); err != nil {
+		t.Fatalf("set OCR-BANK ref: %v", err)
+	}
+	if _, err := store.DeletePaymentProof(proof.ID); err != nil {
+		t.Fatalf("DeletePaymentProof: %v", err)
+	}
+	recOCR, err := store.GetPaidReceipt(invPaid.InvoiceID)
+	if err != nil || recOCR == nil || recOCR.PaymentMethod != "Transfer Bank" {
+		t.Fatalf("OCR-BANK fallback method = %+v, want Transfer Bank", recOCR)
+	}
+
 	// Fonnte paid receipt message includes signed kwitansi link when provided.
 	msg := notify.FormatPaidReceiptMessage("Tempat 1", "101", "2026-12", 1500000, "QRIS", baseNow, invPaid.InvoiceID, signedURL)
 	if !strings.Contains(msg, signedURL) {
