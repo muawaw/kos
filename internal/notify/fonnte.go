@@ -149,7 +149,7 @@ func FormatDueD3Message(placeName, roomNumber, period string, amountIDR int, due
 }
 
 // FormatPaidReceiptMessage builds the payment success receipt text.
-func FormatPaidReceiptMessage(placeName, roomNumber, period string, amountIDR int, method string, paidAt time.Time, invoiceID string) string {
+func FormatPaidReceiptMessage(placeName, roomNumber, period string, amountIDR int, method string, paidAt time.Time, invoiceID, kwitansiURL string) string {
 	paidWIB := paidAt.In(wibZone)
 	paidStr := fmt.Sprintf("%02d %s %d, %02d:%02d WIB",
 		paidWIB.Day(), indoMonths[paidWIB.Month()-1], paidWIB.Year(), paidWIB.Hour(), paidWIB.Minute())
@@ -162,6 +162,9 @@ func FormatPaidReceiptMessage(placeName, roomNumber, period string, amountIDR in
 	fmt.Fprintf(&b, "Metode: %s\n", method)
 	fmt.Fprintf(&b, "Waktu Bayar: %s\n", paidStr)
 	fmt.Fprintf(&b, "No. Invoice: %s\n", invoiceID)
+	if strings.TrimSpace(kwitansiURL) != "" {
+		fmt.Fprintf(&b, "\nKwitansi PDF (berlaku 7 hari):\n%s\n", strings.TrimSpace(kwitansiURL))
+	}
 	b.WriteString("\nTerima kasih atas pembayarannya.")
 	return b.String()
 }

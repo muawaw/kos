@@ -550,6 +550,58 @@
   }
 
   var showVerifyNotice = makeNotice(document.getElementById("verify-notice"));
+  var invoiceCheckForm = document.getElementById("form-invoice-check");
+  if (invoiceCheckForm) {
+    var invoiceCheckInput = document.getElementById("invoice-check-input");
+    var invoiceCheckSubmit = document.getElementById("invoice-check-submit");
+    var invoiceCheckResult = document.getElementById("invoice-check-result");
+    invoiceCheckForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var val = (invoiceCheckInput.value || "").trim();
+      if (!val) {
+        invoiceCheckResult.classList.add("hidden");
+        return;
+      }
+      invoiceCheckSubmit.disabled = true;
+      invoiceCheckSubmit.textContent = "Mengecek...";
+      fetch("/api/atur/invoice-check?invoice_id=" + encodeURIComponent(val), { method: "GET" })
+        .then(parseResponse)
+        .then(function (res) {
+          logAPI("GET", "/api/atur/invoice-check", res.status, res.ok, res.body.error);
+          invoiceCheckResult.textContent = "";
+          if (!res.ok) {
+            var errEl = document.createElement("span");
+            errEl.className = "badge badge--unpaid";
+            errEl.textContent = res.body.error || friendlyHTTPError(res.status);
+            invoiceCheckResult.appendChild(errEl);
+            invoiceCheckResult.classList.remove("hidden");
+            return;
+          }
+          var badge = document.createElement("span");
+          if (res.body && res.body.match === true) {
+            badge.className = "badge badge--paid";
+            badge.textContent = "MATCH - Invoice terdaftar & lunas";
+          } else {
+            badge.className = "badge badge--unpaid";
+            badge.textContent = "NO MATCH - Nomor invoice tidak ditemukan";
+          }
+          invoiceCheckResult.appendChild(badge);
+          invoiceCheckResult.classList.remove("hidden");
+        })
+        .catch(function () {
+          invoiceCheckResult.textContent = "";
+          var errEl = document.createElement("span");
+          errEl.className = "badge badge--unpaid";
+          errEl.textContent = "Gagal terhubung ke server. Coba lagi.";
+          invoiceCheckResult.appendChild(errEl);
+          invoiceCheckResult.classList.remove("hidden");
+        })
+        .finally(function () {
+          invoiceCheckSubmit.disabled = false;
+          invoiceCheckSubmit.textContent = "Cek";
+        });
+    });
+  }
   var showAdminNotice = makeNotice(document.getElementById("admin-notice"));
   var showUserNotice = makeNotice(document.getElementById("user-notice"));
   var showBankNotice = makeNotice(document.getElementById("bank-notice"));

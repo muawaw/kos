@@ -547,6 +547,32 @@ dialog.drawer {
 .sticker-card__url { margin: 8px 0 0; font-size: 0.75rem; color: var(--ink-muted); word-break: break-all; }
 .sticker-card__url a { color: var(--accent); }
 
+/* Kwitansi & Inline Invoice Checker */
+.kwitansi-page { padding-top: 24px; padding-bottom: 36px; }
+.kwitansi-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); padding: 20px; position: relative; }
+.kwitansi-card--invalid { text-align: center; padding: 28px 20px; }
+.kwitansi-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.kwitansi-title { font-size: 1.25rem; margin: 0; }
+.kwitansi-sub { margin: 4px 0 0; font-size: 0.875rem; color: var(--ink-muted); word-break: break-all; }
+.kwitansi-error { margin: 10px 0 0; color: var(--unpaid-text); font-weight: 500; }
+.kwitansi-list { margin: 16px 0 0; display: grid; gap: 10px; }
+.kwitansi-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding-bottom: 10px; border-bottom: 1px dashed var(--border); }
+.kwitansi-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.kwitansi-row dt { color: var(--ink-muted); font-size: 0.9rem; flex-shrink: 0; }
+.kwitansi-row dd { margin: 0; font-weight: 600; text-align: right; word-break: break-word; }
+.kwitansi-row--amount dd { font-size: 1.15rem; font-weight: 700; color: var(--paid-text); }
+.kwitansi-actions { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+.kwitansi-help { margin: 10px 0 0; font-size: 0.825rem; color: var(--ink-muted); text-align: center; }
+.print-watermark { display: none; }
+
+.invoice-check-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); padding: 14px; margin: 10px 0 14px; }
+.invoice-check-form { display: flex; flex-direction: column; gap: 8px; }
+.invoice-check-label { font-size: 0.925rem; font-weight: 600; color: var(--ink); }
+.invoice-check-row { display: flex; gap: 8px; align-items: stretch; }
+.invoice-check-row input { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 8px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); font-size: 0.95rem; background: var(--surface); color: var(--ink); }
+.invoice-check-row button { flex-shrink: 0; min-height: 44px; padding-left: 18px; padding-right: 18px; }
+.invoice-check-result { margin-top: 10px; }
+
 @media (max-width: 479px) {
   .admin-row__actions { width: 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
   .toolbar .btn { width: 100%; }
@@ -555,8 +581,24 @@ dialog.drawer {
 
 @media print {
   .no-print { display: none !important; }
-  body { background: #FFFFFF; }
+  body { background: #FFFFFF; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .container { max-width: none; padding: 0; }
+  .kwitansi-page { padding: 12mm 10mm; }
+  .kwitansi-card { border: 1px solid #B7AFA2; box-shadow: none; break-inside: avoid; }
+  .print-watermark {
+    display: block !important;
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%) rotate(-28deg);
+    font-size: clamp(2rem, 6vw, 3.25rem);
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    color: rgba(0, 0, 0, 0.08);
+    white-space: nowrap;
+    pointer-events: none;
+    z-index: 9999;
+  }
   .sticker-grid { grid-template-columns: repeat(2, 1fr); gap: 12px; }
 }
 

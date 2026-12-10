@@ -75,6 +75,7 @@ func (s *Server) RouteTable() []Route {
 		{Method: "GET", Path: "/bayar", Access: "redirect -> /{first-place}/bayar", Page: "redirect", Handler: s.handleLegacyBayarRedirect},
 		{Method: "GET", Path: "/{place}/bayar", Access: "public (QR door entry)", Page: "bayar.html", Handler: s.handleBayarPage},
 		{Method: "GET", Path: "/{place}/bayar/{room}", Access: "public (room QR pre-select)", Page: "bayar.html", Handler: s.handleBayarPage},
+		{Method: "GET", Path: "/kwitansi/{invoice_id}", Access: "public (HMAC signed, 7d expiry)", Page: "kwitansi.html", Handler: s.handleKwitansiPage},
 
 		// Tenant Payment & Gateway APIs
 		{Method: "POST", Path: "/api/{place}/bayar/{room}/qris", Access: "rate-limited (5/min/IP)", Page: "api", Handler: s.handleGenerateQRIS},
@@ -121,6 +122,7 @@ func (s *Server) RouteTable() []Route {
 		{Method: "POST", Path: "/api/atur/keuangan", Access: "auth:super_admin|admin_user", Page: "api", Handler: s.handleAdminCreateCashflow},
 		{Method: "POST", Path: "/api/atur/keuangan/update", Access: "auth:super_admin|admin_user", Page: "api", Handler: s.handleAdminUpdateCashflow},
 		{Method: "POST", Path: "/api/atur/keuangan/delete", Access: "auth:super_admin|admin_user", Page: "api", Handler: s.handleAdminDeleteCashflow},
+		{Method: "GET", Path: "/api/atur/invoice-check", Access: "auth:payment.verify", Page: "api", Handler: s.handleAdminInvoiceCheck},
 		{Method: "POST", Path: "/api/atur/invoice/status", Access: "auth:payment.verify", Page: "api", Handler: s.handleAdminInvoiceStatus},
 		{Method: "POST", Path: "/api/atur/proofs/approve", Access: "auth:payment.verify", Page: "api", Handler: s.handleApproveProof},
 		{Method: "POST", Path: "/api/atur/proofs/reject", Access: "auth:payment.verify", Page: "api", Handler: s.handleRejectProof},
@@ -145,17 +147,29 @@ func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 
 	for _, rt := range s.RouteTable() {
+		// Dispatched before ServeMux to avoid Go 1.22 wildcard conflict with GET /{place}/bayar.
+		if rt.Path == "/kwitansi/{invoice_id}" {
+			continue
+		}
 		mux.HandleFunc(rt.Method+" "+rt.Path, rt.Handler)
 	}
 
 	staticSub, _ := fs.Sub(web.Assets, "static")
 	staticHandler := http.StripPrefix("/static/", http.FileServer(http.FS(staticSub)))
 
-	// Dispatch /static/, legacy /bayar/{room}, and sliding idle auto-logout before ServeMux.
+	// Dispatch /static/, /kwitansi/{invoice_id}, legacy /bayar/{room}, and sliding idle auto-logout before ServeMux.
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/static/") {
 			staticHandler.ServeHTTP(w, r)
 			return
+		}
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/kwitansi/") {
+			id := strings.TrimPrefix(r.URL.Path, "/kwitansi/")
+			if id != "" && !strings.Contains(id, "/") {
+				r.SetPathValue("invoice_id", id)
+				s.handleKwitansiPage(w, r)
+				return
+			}
 		}
 		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/bayar/") {
 			room := strings.TrimPrefix(r.URL.Path, "/bayar/")

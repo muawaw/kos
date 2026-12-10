@@ -1,11 +1,15 @@
 # Session State
 
-- **Last updated**: 2026-12-06 20:00 WIB
+- **Last updated**: 2026-12-10 15:24 WIB
 - **Strictness profile**: moderate | **Auto-update**: true
 - **Context load**: unknown
-- **Current focus**: Tanggal Masuk + 30-day prorate billing, Admin/Super Admin Cashflow Recap (`/atur/keuangan`), and searchable location dropdown on `/atur/print-qr` — implemented and verified locally.
+- **Current focus**: Implemented expiring HMAC-signed client-side PDF kwitansi (`GET /kwitansi/{invoice_id}`) with print-only watermark and inline invoice checker inside `/atur/verifikasi`.
 
-## Active Files in Scope
+- **Active Files in Scope**:
+  - `internal/handlers/kwitansi.go`, `internal/handlers/kwitansi_test.go`, `web/templates/kwitansi.html`
+  - `internal/db/sqlite.go`, `internal/notify/fonnte.go`, `internal/handlers/routes.go`, `internal/handlers/handlers.go`
+  - `web/templates/admin_verifikasi.html`, `web/templates/layout.html`, `web/static/app.css`, `web/static/app.js`
+  - `internal/db/cashflow.go`, `internal/db/cashflow_test.go`, `internal/handlers/cashflow.go`, `web/templates/admin_cashflow.html`
 
 - `web/templates/index.html`, `internal/handlers/manage.go`
 - `internal/db/roles.go`, `internal/db/users.go`, `internal/db/sqlite.go`, `internal/db/banks.go`, `internal/db/proofs.go`
@@ -31,7 +35,8 @@
 - **Tanggal Masuk & Flat-30 Prorate Billing**: Added `rooms.check_in_date`, `db.CalculateProrate` (`(monthlyPrice / 30) * daysUntilDue` for first month < 30 days), Tanggal Masuk inputs in Assign/Edit Tenant modals (`admin_dashboard.html`), and daily-rate prorate notice on `/<place>/bayar/<room>` (`bayar.html`).
 - **Cashflow Recap & Accounting Journal (`/atur/keuangan`)**: Added `cashflow_entries` table (`internal/db/cashflow.go`) with automatic injection of paid invoices (`MarkInvoicePaid` + idempotent backfill), manual IN/OUT CRUD for commitment fees and operational costs, location/month/kind filters + all-location aggregation, gated to `admin_user` and `super_admin` (`internal/handlers/cashflow.go`, `web/templates/admin_cashflow.html`).
 - **Searchable Location Picker on Print QR**: Replaced location pill bar in `web/templates/print_qr.html` with a mobile-friendly searchable dropdown (`#qr-place-search` + `#qr-place-select`).
-- **Mobile-First PWA Header & Dropdown Polish**: Shortened all `<header>` `<h1>` titles to 1–2 words and removed verbose header subtitles across all templates (`admin_bank.html`, `admin_cashflow.html`, `admin_login.html`, `admin_notifikasi.html`, `admin_places.html`, `admin_users.html`, `admin_verifikasi.html`, `print_qr.html`, `index.html`); moved single-button searchable location dropdown (`[data-place-dropdown]`) into `<main>` on `print_qr.html` and `admin_verifikasi.html`; fixed `dialog-cashflow` close binding and added clickable 3-card cashflow summary dashboard (`Kas Masuk`, `Kas Keluar`, `Saldo`).
+- **Mobile-First PWA Header & Dropdown Polish**: Shortened all `<header>` `<h1>` titles to 1–2 words and removed verbose header subtitles across all templates (`admin_bank.html`, `admin_cashflow.html`, `admin_login.html`, `admin_notifikasi.html`, `admin_places.html`, `admin_users.html`, `admin_verifikasi.html`, `print_qr.html`, `index.html`); moved single-button searchable location dropdown (`[data-place-dropdown]`) into `<main>` on `print_qr.html` and `admin_verifikasi.html`; fixed `dialog-cashflow` close binding and added clickable 3-card cashflow summary dashboard (`Kas Masuk`, `Kas Keluar`, `Saldo`). Pushed to `origin/main` (`6b50c71`, `c52f70c`).
+- **Expiring Client-Side PDF Kwitansi & Inline Invoice Checker**: Added stateless 7-day HMAC-SHA256 signed `GET /kwitansi/{invoice_id}` (dispatched pre-mux in `routes.go` to avoid Go 1.22 wildcard conflict with `GET /{place}/bayar`), appended signed kwitansi link to Fonnte `LUNAS` receipt message when `DOMAIN` is configured, derived `Metode Bayar` from approved `payment_proofs` / `gateway_ref_id` without schema changes, added `web/templates/kwitansi.html` with `window.print()`, `.no-print` controls, and print-only diagonal `.print-watermark`, and added inline `Cek Nomor Invoice` card + `GET /api/atur/invoice-check` (place-scoped, strict 2-state `{match}` response) on `/atur/verifikasi`.
 - **Verification**: `go test -count=1 ./...` passes across all 7 packages (`db`, `gateway`, `handlers`, `notify`, `ocr`, `storage`, `vault`) and `go build ./...` passes.
 
 ## Architecture Notes & Guardrails
@@ -47,6 +52,5 @@
 
 ## Exact Next Step
 
-1. Edit `web/templates/index.html` and `internal/handlers/manage.go` per next task requirements.
-2. Run `go test -count=1 ./...` after edits, then commit and push.
-3. Once Midtrans is approved, set `PAYMENT_IS_PRODUCTION=true` and real `MIDTRANS_SERVER_KEY` in `/opt/kosan/.env`, then `sudo systemctl restart kosan`.
+1. Ready for next feature or bugfix task.
+2. Once Midtrans is approved, set `PAYMENT_IS_PRODUCTION=true` and real `MIDTRANS_SERVER_KEY` in `/opt/kosan/.env`, then `sudo systemctl restart kosan`.

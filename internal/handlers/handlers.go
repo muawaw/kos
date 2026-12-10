@@ -101,6 +101,7 @@ func New(cfg Config) (*Server, error) {
 		"admin_notifikasi.html",
 		"admin_cashflow.html",
 		"print_qr.html",
+		"kwitansi.html",
 	}
 	tmpls := make(map[string]*template.Template, len(pages))
 	for _, p := range pages {
@@ -565,7 +566,8 @@ func (s *Server) notifyPaidReceiptWithDelay(orderOrInvoiceID, method string, del
 
 	if phone, err := s.vault.GetTenantPhone(inv.PlaceSlug, inv.RoomNumber); err == nil && phone != "" {
 		if claimed, err := s.db.ClaimNotification(invoiceID, db.NotifKindPaidReceipt, s.now()); err == nil && claimed {
-			msg := notify.FormatPaidReceiptMessage(placeName, inv.RoomNumber, inv.BillingPeriod, inv.AmountIDR, method, paidAt, invoiceID)
+			kwitansiURL := s.buildKwitansiURL(invoiceID)
+			msg := notify.FormatPaidReceiptMessage(placeName, inv.RoomNumber, inv.BillingPeriod, inv.AmountIDR, method, paidAt, invoiceID, kwitansiURL)
 			s.notifier.SendAsyncDelayed(phone, msg, delay, func(sendErr error) {
 				if sendErr != nil {
 					_ = s.db.ReleaseNotification(invoiceID, db.NotifKindPaidReceipt)

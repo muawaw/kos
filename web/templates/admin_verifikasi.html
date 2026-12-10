@@ -35,6 +35,17 @@
   </div>
   {{end}}
 
+  <section class="card invoice-check-card" aria-labelledby="invoice-check-label">
+    <form id="form-invoice-check" class="invoice-check-form">
+      <label id="invoice-check-label" for="invoice-check-input" class="invoice-check-label">Cek Nomor Invoice</label>
+      <div class="invoice-check-row">
+        <input id="invoice-check-input" name="invoice_id" type="text" placeholder="INV-202612-..." autocomplete="off" spellcheck="false" required>
+        <button type="submit" class="btn btn--primary" id="invoice-check-submit">Cek</button>
+      </div>
+    </form>
+    <div id="invoice-check-result" class="invoice-check-result hidden" role="status" aria-live="polite"></div>
+  </section>
+
   <div id="verify-notice" class="alert hidden" role="status" aria-live="polite"></div>
 
   {{if eq (len .Proofs) 0}}

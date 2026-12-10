@@ -1243,3 +1243,97 @@ func (s *Store) GetInvoiceByOrderOrID(orderOrInvoiceID string) (*Invoice, error)
 	}
 	return inv, err
 }
+
+// PaidReceipt holds non-sensitive fields displayed on the public signed kwitansi page.
+type PaidReceipt struct {
+	InvoiceID     string
+	PlaceSlug     string
+	PlaceName     string
+	RoomNumber    string
+	BillingPeriod string
+	AmountIDR     int
+	PaymentMethod string
+	PaidAt        time.Time
+}
+
+func (s *Store) GetPaidReceipt(invoiceID string) (*PaidReceipt, error) {
+	id := strings.TrimSpace(invoiceID)
+	if id == "" {
+		return nil, nil
+	}
+	var (
+		rec          PaidReceipt
+		gatewayRefID string
+		proofMethod  sql.NullString
+		paidAt       sql.NullTime
+		createdAt    time.Time
+	)
+	err := s.DB.QueryRow(`
+		SELECT i.invoice_id, i.place_slug, COALESCE(p.name, i.place_slug), i.room_number,
+		       i.billing_period, i.amount_idr, COALESCE(i.gateway_ref_id, ''),
+		       (SELECT pp.method FROM payment_proofs pp
+		        WHERE pp.invoice_id = i.invoice_id AND pp.status = 'APPROVED'
+		        ORDER BY pp.id DESC LIMIT 1),
+		       i.paid_at, i.created_at
+		FROM invoices i
+		LEFT JOIN places p ON p.slug = i.place_slug
+		WHERE i.invoice_id = ? AND i.status = 'PAID'
+		LIMIT 1
+	`, id).Scan(
+		&rec.InvoiceID, &rec.PlaceSlug, &rec.PlaceName, &rec.RoomNumber,
+		&rec.BillingPeriod, &rec.AmountIDR, &gatewayRefID,
+		&proofMethod, &paidAt, &createdAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if paidAt.Valid {
+		rec.PaidAt = paidAt.Time
+	} else {
+		rec.PaidAt = createdAt
+	}
+	switch {
+	case proofMethod.Valid && proofMethod.String == "bank_transfer":
+		rec.PaymentMethod = "Transfer Bank"
+	case proofMethod.Valid && proofMethod.String == "cash":
+		rec.PaymentMethod = "Tunai / Cash"
+	case strings.TrimSpace(gatewayRefID) != "":
+		rec.PaymentMethod = "QRIS"
+	default:
+		rec.PaymentMethod = "Konfirmasi Admin"
+	}
+	return &rec, nil
+}
+
+// CheckPaidInvoice returns true only if a PAID invoice matches case-insensitively (scoped to placeSlug when set).
+func (s *Store) CheckPaidInvoice(invoiceID, placeSlug string) (bool, error) {
+	id := strings.TrimSpace(invoiceID)
+	if id == "" {
+		return false, nil
+	}
+	var one int
+	var err error
+	if placeSlug != "" {
+		err = s.DB.QueryRow(`
+			SELECT 1 FROM invoices
+			WHERE LOWER(TRIM(invoice_id)) = LOWER(TRIM(?)) AND status = 'PAID' AND place_slug = ?
+			LIMIT 1
+		`, id, placeSlug).Scan(&one)
+	} else {
+		err = s.DB.QueryRow(`
+			SELECT 1 FROM invoices
+			WHERE LOWER(TRIM(invoice_id)) = LOWER(TRIM(?)) AND status = 'PAID'
+			LIMIT 1
+		`, id).Scan(&one)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return one == 1, nil
+}

@@ -1,0 +1,58 @@
+{{define "content"}}
+<main class="container container--narrow kwitansi-page">
+  {{if .Invalid}}
+  <article class="card kwitansi-card kwitansi-card--invalid" role="alert">
+    <h1 class="kwitansi-title">Kwitansi Tidak Tersedia</h1>
+    <p class="kwitansi-error">Link kwitansi sudah kedaluwarsa atau tidak valid.</p>
+  </article>
+  {{else}}
+  <div class="print-watermark" aria-hidden="true">LUNAS - {{.Receipt.InvoiceID}}</div>
+
+  <article class="card kwitansi-card">
+    <header class="kwitansi-head">
+      <div>
+        <h1 class="kwitansi-title">Kwitansi Pembayaran</h1>
+        <p class="kwitansi-sub num">{{.Receipt.InvoiceID}}</p>
+      </div>
+      <span class="badge badge--paid">&#10003; LUNAS</span>
+    </header>
+
+    <dl class="kwitansi-list">
+      <div class="kwitansi-row">
+        <dt>Lokasi</dt>
+        <dd>{{.Receipt.PlaceName}}</dd>
+      </div>
+      <div class="kwitansi-row">
+        <dt>Kamar</dt>
+        <dd class="num">Kamar {{.Receipt.RoomNumber}}</dd>
+      </div>
+      <div class="kwitansi-row">
+        <dt>Periode</dt>
+        <dd>{{.PeriodLabel}}</dd>
+      </div>
+      <div class="kwitansi-row kwitansi-row--amount">
+        <dt>Nominal</dt>
+        <dd class="num">{{formatIDR .Receipt.AmountIDR}}</dd>
+      </div>
+      <div class="kwitansi-row">
+        <dt>Metode Bayar</dt>
+        <dd>{{.Receipt.PaymentMethod}}</dd>
+      </div>
+      <div class="kwitansi-row">
+        <dt>Waktu Bayar</dt>
+        <dd class="num">{{formatTimeWIB .Receipt.PaidAt}}</dd>
+      </div>
+      <div class="kwitansi-row">
+        <dt>No. Invoice</dt>
+        <dd class="num">{{.Receipt.InvoiceID}}</dd>
+      </div>
+    </dl>
+
+    <div class="kwitansi-actions no-print">
+      <button type="button" class="btn btn--primary btn--full" onclick="window.print()">Simpan PDF / Cetak</button>
+      <p class="helper kwitansi-help">Jika tombol tidak merespons, buka link ini di Chrome atau Safari lalu pilih Bagikan &gt; Cetak / Simpan PDF.</p>
+    </div>
+  </article>
+  {{end}}
+</main>
+{{end}}
